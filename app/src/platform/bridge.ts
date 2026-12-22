@@ -7,11 +7,14 @@ import { fakeTransport } from "./fake";
 import { storage } from "./storage";
 
 export const CALL_TIMEOUT_MS = 30000;
-/** progress saves, the end mark and manual marking: the service may retry the site for up to ~63 s before it answers */
+/** progress saves and manual marking: the service may retry the site for up to ~63 s before it answers */
 export const LONG_CALL_TIMEOUT_MS = 90000;
-const LONG_CALLS: string[] = ["progress", "markEnded", "markWatched"];
+/** the end of an episode is two site requests (its save, then the end mark), each retried for up to ~63 s */
+export const END_CALL_TIMEOUT_MS = 150000;
+const LONG_CALLS: string[] = ["progress", "markWatched"];
 
 export function timeoutFor(method: string): number {
+  if (method === "markEnded") return END_CALL_TIMEOUT_MS;
   return LONG_CALLS.indexOf(method) >= 0 ? LONG_CALL_TIMEOUT_MS : CALL_TIMEOUT_MS;
 }
 

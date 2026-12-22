@@ -186,8 +186,10 @@ episode page.
    - **a)** the ending starts: `P ≥ video_outro_start` (when the page has the timecode), or
    - **b)** no outro timecode: remaining time `D − P ≤ clamp(3 % of D, 10 s, 90 s)` (for a 24-minute episode ≈ 43 s), or
    - **c)** the video's `ended` event (also covers pages with no timecode and no duration).
-   At the end, once per play: `previously_viewed.php … mark_as_restart=yes&is_shareplay=no` (+ `vid_dur_mark=<D>` only when
-   `1 < D < 150`). Rationale: the site player marks the end at the ending, so «На очереди» moves on while the credits
+   At the end, once per play: a save at the position of the play (`previously_viewed.php … mark_as_viewed=yes`; the
+   last second when the position is below 74 s or unknown), then `previously_viewed.php …
+   mark_as_restart=yes&is_shareplay=no` (+ `vid_dur_mark=<D>` only when `1 < D < 150`). The save belongs to the end
+   mark (rule 13): a play that resumed just before the end has not saved anything yet. Rationale: the site player marks the end at the ending, so «На очереди» moves on while the credits
    run; the reference (private) project did the same for its «Пропускать эндинги» setting and used `D − 3 s` as the natural
    end; our fallback (b) is wider on purpose because TV viewers stop in the credits.
    If «Пропускать эндинги» is on, (a) also triggers the skip (next episode or end screen); if off, playback goes on
@@ -213,17 +215,27 @@ episode page.
       is one request each. A request for an episode the tile does not show changes nothing and is answered with the
       tile as it is, so the answer is held against the episode that follows on the anime page;
     - any other episode: what the player would have sent, with ids from the episode page: the viewed save at the last
-      second (`previously_viewed.php … mark_as_viewed=yes`), then the end mark. The end mark alone moves the tile but
-      leaves the episode unmarked on the anime page;
+      second (`previously_viewed.php … mark_as_viewed=yes`), then the end mark. Always the pair: the end mark alone
+      leaves the episode unmarked on the anime page, and the site then resets the saved position of another started
+      episode, also one of another anime (rule 13);
     - afterwards one request puts the tile where the viewer expects it, when the site did not. The viewer's place:
       the tile showed an episode that is neither watched nor marked, so it goes back there: a started episode gets
-      the save the player would send at its saved position (any save moves the tile onto its episode), an unstarted
-      one the end mark of the episode before it, sent once more (an unstarted first episode cannot be reached: the
-      tile stays behind the marked episode). Otherwise the tile belongs on the first unwatched episode after the last
-      marked one: when watched episodes follow the marked ones directly, the end mark of the last of them is sent
-      once more (for the last gap of a finished series that is the last episode, and the tile leaves). After a failed run
-      the viewer's place is put back even when nothing was reported as marked;
-    - episodes already watched are never sent; `dontshow` stays forbidden (rule 8).
+      the save the player would send at its saved position (any save moves the tile onto its episode); for an
+      unstarted one the episode before it is finished once more, when that one is watched or was just marked (else
+      the place cannot be reached: the tile stays behind the marked episode). Otherwise the tile belongs on the first
+      unwatched episode after the last marked one: when watched episodes follow the marked ones directly, the last of
+      them is finished once more (for the last gap of a finished series that is the last episode, and the tile
+      leaves). "Finished once more" is the same pair as above, and only ever for an episode that is watched, was
+      just marked, or was being marked when the run failed (half of its two requests may have gone through); an
+      episode the run never reached is not marked to move the tile. After a failed run the viewer's place is put
+      back even when nothing was reported as marked;
+    - apart from that one request, episodes already watched are never sent; `dontshow` stays forbidden (rule 8).
+13. **Never an end mark on its own.** Sent without a save of the same episode right before it, the site resets the
+    saved position of a different started episode: the viewer's «Продолжить» of another anime drops to 0 % and its
+    episode shows as watched (seen live with 0.4.0, which sent it to move the tile; fixed in 0.4.1). Every end mark
+    of the app is the second half of one service call whose first half is a viewed save of that episode: when
+    marking by hand (the last second) and in the player (the position of the play). A save the site refuses stops
+    the call: no end mark follows, and the player tries the pair again with its next save.
 
 ## 6. User stories
 
@@ -307,7 +319,8 @@ has Jutsu+, account B has none, account C has an empty queue.
 - No request ever contains `dontshow`.
 
 **US-14 The end of an episode.** As a viewer I get the episode counted as watched when I reach the ending.
-- With an outro timecode: at `video_outro_start` one end mark is sent (check the log); the site shows ✓ and the tile has
+- With an outro timecode: at `video_outro_start` one end mark is sent, right after a save of that position (check the
+  log); the site shows ✓ and the tile has
   left «На очереди» (or moved to the next episode) within a minute.
 - Without a timecode: at `D − clamp(3 % D, 10 s, 90 s)` one end mark; with the `ended` event as the last resort.
 - Starting the same episode again after the end begins at 0:00; Back in the credits sends the final save as `restart=yes`.
@@ -379,7 +392,9 @@ has Jutsu+, account B has none, account C has an empty queue.
 - Marking the last unwatched gap of a finished series takes it off Home (the tile does not stop on a watched episode).
 - «Выбрать серию» → OK on episode 7 → «Её и все до неё»: episodes 1–7 get ✓, Home offers episode 8 at 0 %.
   «Только её» on any other episode leaves the tile on the episode the viewer is at (a started one stays in
-  «Продолжить»); only a tile on an unstarted first episode moves behind the marked one.
+  «Продолжить»); only a tile on an unstarted episode whose previous episode is neither watched nor marked moves
+  behind the marked one.
+- Marking never changes another anime: a started episode elsewhere keeps its position in «Продолжить».
 - Home: Blue on a tile → «Эту серию»: the tile shows the next episode (or disappears on the last one). A tile that
   moved on meanwhile (finished on another device) is not marked: Home shows the fresh queue.
 - «Остановить» / Back during the run keeps what was marked and says «Отмечено N из M». An error (network, Jutsu+

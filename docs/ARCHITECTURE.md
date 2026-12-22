@@ -123,7 +123,9 @@ player executes through the bridge. Rules:
   hide (`visibilitychange` / webOS `webOSRelaunch`); never for P ≤ 10 s;
 - the service decides the endpoint: `previously_viewed.php` + `mark_as_viewed=yes` when P ≥ 74 s and no end mark,
   else `previously_viewed_time.php`; with `endMarked` → `mark_as_restart=yes`, `mark_as_viewed=no`;
-- the end (first of): P ≥ outro start; P ≥ D − clamp(3 % D, 10, 90); `ended`. One end mark per play;
+- the end (first of): P ≥ outro start; P ≥ D − clamp(3 % D, 10, 90); `ended`. One end mark per play: `markEnded`
+  carries the position and the service sends a viewed save of it, then the end mark (never the end mark alone:
+  PRODUCT §5 rule 13);
 - autoplay: after the end, next episode exists and autoplay on → 10 s countdown overlay; after 3 autoplayed episodes
   without any key press, «Вы ещё смотрите?» pauses (OLED + sleep protection);
 - never `dontshow`; the player never calls `anime_next_action`.
@@ -140,10 +142,13 @@ does not fit, goes the player's way (episode page → viewed save → end mark),
 reply returns the tile for the next call. A call that fails after it finished some episodes answers with them and the
 error code (`failed`); with nothing finished the call itself fails. The service runs one `markWatched` per account and
 anime at a time, in arrival order, so a call the app stopped waiting for is never overtaken by the next one. When the
-run ends (also stopped or failed) one `settle` call puts the tile where it belongs. The anime cache of the service is
+run ends (also stopped or failed) one `settle` call puts the tile where it belongs: `resume` = the save the player
+would send at the saved position, `end` = a watched episode finished once more by the same pair (viewed save, end mark).
+The service never sends an end mark on its own: without a save of the same episode before it the site resets the saved
+position of another started episode (PRODUCT §5 rule 13). The anime cache of the service is
 dropped; the app re-reads the page and Home, after an error as well. After a failed call the site may hold more than
-was reported, so a tile that showed an episode outside the run is put back in any case (except an unstarted first episode, which
-no request reaches); beyond that the settle is
+was reported, so a tile that showed an episode outside the run is put back in any case (except an unstarted episode whose previous
+episode is neither watched, marked nor the one that was being marked, which no request reaches); beyond that the settle is
 worked out from the reported marks only (known limit: the marks of a call the app gave up on are not in its count). A deep link that arrives meanwhile closes the
 progress dialog and stops the run after the running call.
 
@@ -154,7 +159,8 @@ successful sign-in; used for a silent re-login on `login_required`), `jutsu.sett
 (`autoplay`, `skipOpening`, `skipEnding`, `quality`, `videoMode`), `jutsu.cache.home` (last home for an instant
 first paint). Sign out removes all `jutsu.*` keys and bumps a session generation counter: service replies that were already
 in flight (they started before the sign-out) never write their session back. A failed `login` reply never stores a session.
-Bridge timeouts: 30 s, `progress` / `markEnded` / `markWatched` 90 s (the service may retry the site for ~63 s). Nothing leaves the TV except requests to jut.su and the video host.
+Bridge timeouts: 30 s, `progress` / `markWatched` 90 s (the service may retry the site for ~63 s), `markEnded` 150 s
+(two site requests). Nothing leaves the TV except requests to jut.su and the video host.
 
 **Phone sign-in (`service/src/pair.ts`).** Methods `pairStart`, `pairPoll`, `pairResult`, `pairStop` (shared/api.ts). The
 credentials travel **phone → TV over the home LAN in plain HTTP** (`http://<TV address>:47800/p/<code>`, port 47800 or a

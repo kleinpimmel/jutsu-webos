@@ -379,12 +379,28 @@ describe("markWatched: an episode that is not the tile's", () => {
 });
 
 describe("markWatched: settle", () => {
-  it("end: the end mark of a watched episode puts the tile behind it", async () => {
+  it("end: a watched episode is finished once more, which puts the tile behind it", async () => {
     const s = site(fresh({ tile: 3, finished: { 1: true, 2: true, 3: true, 4: true } }));
     const r = await s.h.markWatched({ ...base, paths: [], settle: { path: path(4), mode: "end" } });
     expect(r).toMatchObject({ ok: true, data: { marked: [], settled: true } });
-    expect(s.log).toEqual(["page 4", "end 4"]); // no «viewed» save: the episode stays finished
+    // the player's pair, never the end mark alone: the site resets another episode's saved position after that
+    expect(s.log).toEqual(["page 4", "viewed 4 @1427", "end 4"]);
     expect(s.state.tile).toBe(5);
+  });
+
+  it("end: no end mark is ever sent without the viewed save of the same episode right before it", async () => {
+    const s = site(fresh({ count: 12, tile: 2, finished: { 3: true, 4: true, 9: true } }));
+    await s.h.markWatched({
+      ...base,
+      paths: [path(1), path(2), path(5)],
+      following: [path(2), path(3), path(6)],
+      settle: { path: path(9), mode: "end" },
+    });
+    s.log.forEach((line, i) => {
+      const m = /^end (\d+)$/.exec(line);
+      if (m) expect(s.log[i - 1]).toMatch(new RegExp("^viewed " + m[1] + " @"));
+    });
+    expect(s.log.filter((l) => /^end /.test(l)).length).toBeGreaterThan(0);
   });
 
   it("resume: the save the player would send at the saved position puts the tile back on a started episode", async () => {
@@ -424,7 +440,7 @@ describe("markWatched: settle", () => {
       settle: { path: path(3), mode: "end" },
     });
     expect(r).toMatchObject({ ok: true, data: { marked: [path(1)], settled: true } });
-    expect(s.log).toEqual(["page 1", "viewed 1 @1427", "end 1", "page 3", "end 3"]);
+    expect(s.log).toEqual(["page 1", "viewed 1 @1427", "end 1", "page 3", "viewed 3 @1427", "end 3"]);
     expect(s.state.tile).toBe(4);
   });
 });
@@ -595,7 +611,16 @@ describe("markWatched: one call per anime at a time", () => {
     const [a, b] = await Promise.all([first, second]);
     expect(a).toMatchObject({ ok: true, data: { marked: [path(1), path(2)] } });
     expect(b).toMatchObject({ ok: true, data: { settled: true } });
-    expect(s.log).toEqual(["page 1", "viewed 1 @1427", "end 1", "home", "tile 2", "page 4", "end 4"]);
+    expect(s.log).toEqual([
+      "page 1",
+      "viewed 1 @1427",
+      "end 1",
+      "home",
+      "tile 2",
+      "page 4",
+      "viewed 4 @1427",
+      "end 4",
+    ]);
     expect(s.state.tile).toBe(5);
   });
 

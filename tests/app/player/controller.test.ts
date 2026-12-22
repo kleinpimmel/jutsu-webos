@@ -308,11 +308,13 @@ describe("progress", () => {
     r.video.jump(1299);
     await r.video.playFor(1); // reaches the outro start
     expect(ended(r)).toHaveLength(1);
+    // with the position of the play: the service saves it right before the end mark
     expect(ended(r)[0].params).toEqual({
       path: "demo/season-1/episode-3.html",
       pviewId: "685",
       category: "1",
       durationS: 1420,
+      positionS: 1300,
     });
     await r.video.playFor(40);
     expect(ended(r)).toHaveLength(1);
@@ -695,6 +697,31 @@ describe("failed progress (CODE-2, PRODUCT §5.9)", () => {
     expect(order.indexOf("markEnded", order.indexOf("markEnded") + 1)).toBeLessThan(
       order.lastIndexOf("progress"),
     );
+  });
+
+  it("a failed end is retried with its own position: the service saves it before the end mark", async () => {
+    const r = rig();
+    await boot(r);
+    let failEnd = true;
+    wrapCall(r, (m) => (m === "markEnded" && failEnd ? Promise.reject(new Error("offline")) : undefined));
+    r.video.jump(1299);
+    await r.video.playFor(1);
+    failEnd = false;
+    await r.video.playFor(40);
+    expect(ended(r)).toHaveLength(2);
+    expect(ended(r).map((c) => (c.params as { positionS?: number }).positionS)).toEqual([1300, 1300]);
+  });
+
+  it("the end on leaving carries the position the viewer left at", async () => {
+    const r = rig();
+    await boot(r);
+    r.video.jump(1350); // past the end threshold with no tick in between
+    r.ctl.leave();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(ended(r)).toHaveLength(1);
+    expect((ended(r)[0].params as { positionS?: number }).positionS).toBe(1350);
+    const seq = r.calls.map((c) => c.method).filter((m) => m === "markEnded" || m === "progress");
+    expect(seq.slice(-2)).toEqual(["markEnded", "progress"]);
   });
 
   it("a failed end mark is sent again on leave, before the final save", async () => {

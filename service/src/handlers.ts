@@ -297,6 +297,20 @@ export function createHandlers(deps: HandlerDeps = {}): HandlerTable {
       throw new ServiceError("parse", what + ": the site answered " + JSON.stringify(reply.slice(0, 40)));
   }
 
+  /**
+   * Where the «viewed» save before the player's end mark is put: the position of the play (what its next periodic
+   * save would have reported), kept below the end; the last second when the play gave none the site would save as
+   * viewed. A video shorter than that gets the same save as a manual mark (`manualViewedPositionS`): the pair viewed
+   * save + end mark is the one proven not to touch other episodes.
+   */
+  function endSavePositionS(positionS: unknown, durationS: unknown): number {
+    const d = typeof durationS === "number" && isFinite(durationS) ? durationS : undefined;
+    if (typeof positionS !== "number" || !isFinite(positionS) || positionS < SITE_CONST.VIEWED_AFTER_S)
+      return site.manualViewedPositionS(d);
+    const at = Math.floor(positionS);
+    return d !== undefined && d > 1 && at > Math.floor(d) - 1 ? Math.floor(d) - 1 : at;
+  }
+
   /** an episode that is not the tile's: the «viewed» save and the end mark of the site player */
   async function markDirect(client: JutsuClient, path: string): Promise<void> {
     const ids = await episodeIds(client, path);
@@ -538,6 +552,14 @@ export function createHandlers(deps: HandlerDeps = {}): HandlerTable {
         const category = requireString(p.category, "category");
         const key = userKey(c) + "|" + pviewId;
         nextSeq(key); // every older save of this episode still being retried is dropped from now on
+        // never the end mark on its own: the site then resets the saved position of another started episode. The
+        // save of this very episode goes right before it, whatever this play has saved so far
+        const at = endSavePositionS(p.positionS, p.durationS);
+        const saved = await sendProgress(c, path, (hash) => ({
+          path: SITE_CONST.AJAX_PREVIOUSLY_VIEWED,
+          params: site.viewedTimeParams(hash, pviewId, category, at, { markAsViewed: true }),
+        }));
+        if (saved !== "ok") return { reply: saved };
         const reply = await sendProgress(c, path, (hash) => ({
           path: SITE_CONST.AJAX_PREVIOUSLY_VIEWED,
           params: site.viewedEndParams(hash, pviewId, category, p.durationS),
@@ -610,25 +632,22 @@ export function createHandlers(deps: HandlerDeps = {}): HandlerTable {
             }
             if (settle && marked.length === paths.length) {
               pointer = undefined;
-              const ids = await episodeIds(c, settle.path);
-              settled = false;
-              // what the player sends: the end mark, or a save at the saved position (any save moves the tile there)
-              const req =
-                settle.mode === "end"
-                  ? {
-                      path: SITE_CONST.AJAX_PREVIOUSLY_VIEWED,
-                      params: site.viewedEndParams(ids.hash, ids.pviewId, ids.category, ids.durationS),
-                    }
-                  : typeof ids.resumeS === "number"
+              if (settle.mode === "end") {
+                // the pair the player sends at the end of an episode. Never the end mark alone: the player does not
+                // send it without that episode's own save, and the site then resets the saved position of another
+                // started episode, also of another anime (seen live)
+                await markDirect(c, settle.path);
+                settled = true;
+              } else {
+                // a save at the saved position, as the player sends it (any save moves the tile there)
+                const ids = await episodeIds(c, settle.path);
+                const req =
+                  typeof ids.resumeS === "number"
                     ? site.saveRequest(ids.hash, ids.pviewId, ids.category, Math.floor(ids.resumeS), false)
                     : null;
-              if (req) {
-                await mustOk(
-                  c,
-                  req,
-                  (settle.mode === "end" ? "end mark of " : "position save of ") + settle.path,
-                );
-                settled = true;
+                // false = nothing to send (no saved position); a request that fails leaves `settled` out
+                if (req) await mustOk(c, req, "position save of " + settle.path);
+                settled = req !== null;
               }
             }
           } catch (e) {

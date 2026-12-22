@@ -3,6 +3,22 @@
 All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
 
+## [0.4.1] - 2026-12-22
+
+### Fixed
+
+- «Отметить просмотренным» could reset the saved position of another anime: an episode started elsewhere dropped to
+  0 % in «Продолжить» and showed as watched. 0.4.0 moved the «На очереди» tile with an end mark on its own, which the
+  site answers by resetting another started episode; the tile is now moved by finishing a watched episode once more,
+  exactly as the site player does.
+- The player could do the same when an episode was resumed just before its end: the end mark went out before the
+  first save of that play. The end of an episode now always sends a save of its position first.
+
+### Changed
+
+- A tile on an episode that was not started keeps its place only when the episode before it is watched or was
+  marked; otherwise the tile stays behind the marked episode.
+
 ## [0.4.0] - 2026-12-22
 
 ### Added
@@ -108,6 +124,7 @@ First public release.
 - Background service for webOS 4.x (Node 0.12) with a bundled CA store.
 - Releases ship the `.ipk`, a webosbrew-style manifest and a Homebrew Channel repository index (`apps.json`).
 
+[0.4.1]: https://github.com/kleinpimmel/jutsu-webos/releases/tag/v0.4.1
 [0.4.0]: https://github.com/kleinpimmel/jutsu-webos/releases/tag/v0.4.0
 [0.3.4]: https://github.com/kleinpimmel/jutsu-webos/releases/tag/v0.3.4
 [0.3.3]: https://github.com/kleinpimmel/jutsu-webos/releases/tag/v0.3.3

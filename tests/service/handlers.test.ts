@@ -277,7 +277,7 @@ describe("progress / markEnded", () => {
   it("markEnded: the end mark query, duration only for short videos", async () => {
     await ctx.h.markEnded({ ...base, durationS: 100, ua: UA });
     await ctx.h.markEnded({ ...base, durationS: 1400, ua: UA });
-    const [short, long] = ajax();
+    const [, short, , long] = ajax();
     expect(short.url).toContain("/engine/ajax/previously_viewed.php?");
     expect(query(short.url)).toMatchObject({
       the_login_hash: PLAYER_HASH,
@@ -285,7 +285,50 @@ describe("progress / markEnded", () => {
       is_shareplay: "no",
       vid_dur_mark: "100",
     });
+    expect(query(short.url).pview_id_seconds).toBeUndefined();
     expect(query(long.url).vid_dur_mark).toBeUndefined();
+  });
+
+  it("markEnded: never the end mark on its own, a viewed save of the same episode goes right before it", async () => {
+    await ctx.h.markEnded({ ...base, durationS: 1400, positionS: 1310.7, ua: UA });
+    const [save, end] = ajax();
+    expect(ajax()).toHaveLength(2);
+    expect(save.url).toContain("/engine/ajax/previously_viewed.php?");
+    expect(query(save.url)).toMatchObject({
+      the_login_hash: PLAYER_HASH,
+      pview_id: "685",
+      pview_category: "3",
+      pview_id_seconds: "1310",
+      mark_as_viewed: "yes",
+      mark_as_restart: "no",
+    });
+    expect(query(end.url)).toMatchObject({ pview_id: "685", mark_as_restart: "yes" });
+    expect(query(end.url).pview_id_seconds).toBeUndefined();
+  });
+
+  it("markEnded: the save sits at the play's position, below the end; the last second when there is none", async () => {
+    const at = async (p: { positionS?: number; durationS?: number }) => {
+      const before = ajax().length;
+      await ctx.h.markEnded({ ...base, ...p, ua: UA });
+      return query(ajax()[before].url).pview_id_seconds;
+    };
+    expect(await at({ positionS: 1420, durationS: 1400 })).toBe("1399"); // past the end
+    expect(await at({ durationS: 1400 })).toBe("1399"); // no position
+    expect(await at({ positionS: 40, durationS: 1400 })).toBe("1399"); // not a position the site saves as viewed
+    expect(await at({ positionS: 500 })).toBe("500"); // no length
+    expect(await at({})).toBe("74");
+  });
+
+  it("markEnded: a save the site refuses is answered as it is, no end mark follows", async () => {
+    const refused = setup((c) =>
+      c.url.indexOf("/engine/ajax/previously_viewed.php") >= 0 ? { body: "Error" } : loggedInSite(c),
+    );
+    const r = await refused.h.markEnded({ ...base, durationS: 1400, positionS: 1300, ua: UA });
+    expect(r).toMatchObject({ ok: true, data: { reply: "Error" } });
+    const sent = refused.calls.filter((c) => c.url.indexOf("/engine/ajax/") >= 0);
+    expect(sent.length).toBeGreaterThan(0);
+    expect(sent.every((c) => c.url.indexOf("pview_id_seconds=1300") >= 0)).toBe(true);
+    expect(sent.some((c) => c.url.indexOf("mark_as_restart=yes") >= 0)).toBe(false);
   });
 
   it("refetches the page hash once when a cached one is refused", async () => {
@@ -385,8 +428,9 @@ describe("progress ordering", () => {
     release();
     expect(await stale).toMatchObject({ ok: true, data: { sent: false, reply: "superseded" } });
     const sent = ajaxCalls(calls);
-    expect(sent.length).toBe(2); // the failed attempt + the end mark; no retry after it
-    expect(query(sent[1].url).mark_as_restart).toBe("yes");
+    expect(sent.length).toBe(3); // the failed attempt + the end's own save and end mark; no retry after them
+    expect(query(sent[1].url)).toMatchObject({ pview_id_seconds: "1399", mark_as_viewed: "yes" });
+    expect(query(sent[2].url).mark_as_restart).toBe("yes");
   });
 
   it("a waiting save is dropped by a newer save of the same episode, not by another episode's", async () => {
@@ -411,18 +455,21 @@ describe("progress ordering", () => {
     await ctx.h.markEnded({ ...base, ua: UA });
     await ctx.h.progress({ ...base, positionS: 120, endMarked: false, ua: UA });
     const a = ctx.calls.filter((c) => c.url.indexOf("/engine/ajax/") >= 0);
-    expect(a[1].url).toContain("/engine/ajax/previously_viewed_time.php?");
-    expect(query(a[1].url)).toMatchObject({ mark_as_restart: "yes", mark_as_viewed: "no" });
+    expect(a[2].url).toContain("/engine/ajax/previously_viewed_time.php?");
+    expect(query(a[2].url)).toMatchObject({ mark_as_restart: "yes", mark_as_viewed: "no" });
     // another episode is unaffected
     await ctx.h.progress({ ...base, pviewId: "7", positionS: 120, endMarked: false, ua: UA });
-    expect(query(ctx.calls.filter((c) => c.url.indexOf("/engine/ajax/") >= 0)[2].url).mark_as_restart).toBe(
+    expect(query(ctx.calls.filter((c) => c.url.indexOf("/engine/ajax/") >= 0)[3].url).mark_as_restart).toBe(
       "no",
     );
   });
 
   it("a failed end mark does not flip later saves", async () => {
+    // its save goes through, the end mark itself is refused
     const ctx = setup((c) =>
-      c.url.indexOf("/engine/ajax/previously_viewed.php") >= 0 ? { body: "Error" } : loggedInSite(c),
+      c.url.indexOf("/engine/ajax/previously_viewed.php") >= 0 && c.url.indexOf("pview_id_seconds=") < 0
+        ? { body: "Error" }
+        : loggedInSite(c),
     );
     await ctx.h.markEnded({ ...base, ua: UA });
     await ctx.h.progress({ ...base, positionS: 30, endMarked: false, ua: UA });

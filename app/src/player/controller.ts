@@ -123,7 +123,7 @@ export function clearOrphans(): void {
 
 type Job =
   | { kind: "save"; positionS: number; endMarked: boolean; details: EpisodeDetails; durationS: number }
-  | { kind: "end"; details: EpisodeDetails; durationS: number };
+  | { kind: "end"; positionS: number; details: EpisodeDetails; durationS: number };
 
 function errorOf(e: unknown): PlayerError {
   if (e && typeof e === "object" && (e as { name?: string }).name === "ServiceError")
@@ -719,7 +719,9 @@ export class PlayerController {
     const details = this.details;
     if (!details) return;
     this.failedEnd = null;
-    this.jobs.push({ kind: "end", details, durationS: this.durationNow() });
+    // where the play is now: the service saves it right before the end mark (never an end mark on its own)
+    const at = Math.floor(this.positionNow());
+    this.jobs.push({ kind: "end", positionS: at > 0 ? at : 0, details, durationS: this.durationNow() });
     this.pump();
   }
 
@@ -770,6 +772,7 @@ export class PlayerController {
             pviewId: d.pviewId,
             category: d.category,
             durationS: dur,
+            ...(job.positionS > 0 ? { positionS: job.positionS } : {}),
           });
     (p as Promise<unknown>).then(
       (r) => {
@@ -777,7 +780,8 @@ export class PlayerController {
         const text = reply && typeof reply.reply === "string" ? reply.reply : "ok";
         // `superseded` = the service dropped the save for a newer one on purpose; an empty reply = nothing to send
         if (text === "ok" || text === "superseded" || (reply.sent === false && text === "")) {
-          if (text === "ok" && job.kind === "save" && job.positionS >= VIEWED_MARK_S) this.viewedOk = true;
+          // an end that went through includes its viewed save
+          if (text === "ok" && (job.kind === "end" || job.positionS >= VIEWED_MARK_S)) this.viewedOk = true;
           done();
           return;
         }

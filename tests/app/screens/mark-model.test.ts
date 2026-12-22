@@ -140,11 +140,17 @@ describe("settleFor", () => {
       expect(settleFor(d([6]), [p(3)], tile(2))).toEqual({ path: p(2), mode: "resume" });
     });
 
-    it("an unstarted episode: the end mark of the episode before it, watched on the page or not", () => {
+    it("an unstarted episode: the watched episode before it is finished once more", () => {
       expect(settleFor(d([1, 3, 4]), [p(2)], tile(5, 0))).toEqual({ path: p(4), mode: "end" });
-      expect(settleFor(d([1]), [p(2)], tile(5, 0))).toEqual({ path: p(4), mode: "end" });
       expect(settleFor(d([1]), [p(5)], tile(2, 0))).toEqual({ path: p(1), mode: "end" });
-      expect(settleFor(d([6]), [p(4)], tile(2, 0))).toEqual({ path: p(1), mode: "end" });
+      // just marked counts as watched
+      expect(settleFor(d([]), [p(1), p(4)], tile(2, 0))).toEqual({ path: p(1), mode: "end" });
+    });
+
+    it("an unstarted episode behind one that is not watched cannot be reached: nothing is marked for it", () => {
+      // `end` would show that episode as watched, which nobody asked for: the tile stays behind the marked one
+      expect(settleFor(d([1]), [p(2)], tile(5, 0))).toBeUndefined();
+      expect(settleFor(d([6]), [p(4)], tile(2, 0))).toBeUndefined();
     });
 
     it("an unstarted first episode cannot be reached: the tile stays behind the marked episode", () => {
@@ -170,7 +176,14 @@ describe("settleFor", () => {
     it("a viewer's place outside the run is put back, whatever was reported", () => {
       // nothing reported: the first episode's viewed save may have gone through and pulled the tile onto it
       expect(settleFor(d([1]), [], tile(5, 30), [p(2)])).toEqual({ path: p(5), mode: "resume" });
-      expect(settleFor(d([1]), [], tile(5, 0), [p(2)])).toEqual({ path: p(4), mode: "end" });
+      expect(settleFor(d([1, 4]), [], tile(5, 0), [p(2)])).toEqual({ path: p(4), mode: "end" });
+      // the episode before the viewer's place was in flight when the run failed: it is finished (again)
+      expect(settleFor(d([1]), [], tile(3, 0), [p(2)])).toEqual({ path: p(2), mode: "end" });
+      expect(settleFor(d([]), [p(1)], tile(3, 0), [p(1), p(2)])).toEqual({ path: p(2), mode: "end" });
+      // an episode the run never reached is not marked to move the tile: 3 was in flight, 5 was not sent
+      expect(settleFor(d([]), [p(1), p(2)], tile(6, 0), [p(1), p(2), p(3), p(4), p(5)])).toBeUndefined();
+      // not watched and not asked for: no request reaches the place
+      expect(settleFor(d([1]), [], tile(5, 0), [p(2)])).toBeUndefined();
       // the "lands there by itself" shortcut needs the marks to be known
       expect(settleFor(d([1]), [p(2), p(3)], tile(4, 0), [p(2), p(3)])).toEqual({ path: p(3), mode: "end" });
       expect(settleFor(d([1]), [p(2), p(3)], tile(4, 30), [p(2), p(3)])).toEqual({
@@ -190,6 +203,41 @@ describe("settleFor", () => {
       expect(settleFor(d([3, 4]), [p(2)], null, [p(2), p(5)])).toEqual({ path: p(4), mode: "end" });
       expect(settleFor(d([3, 4]), [p(2)], tile(5, 0), [p(2), p(5)])).toEqual({ path: p(4), mode: "end" });
     });
+  });
+
+  it("`end` never names an episode that is not watched, reported or in flight: the service shows it as watched", () => {
+    // every watched set of a 4-episode series × every run (reported ⊆ asked) × every tile
+    const four = (w: number[]) => anime([{ title: "", episodes: eps(1, 4, w) }]);
+    const sets = (n: number): number[][] =>
+      Array.from({ length: 1 << n }, (_x, m) =>
+        [1, 2, 3, 4].slice(0, n).filter((_e, i) => (m & (1 << i)) !== 0),
+      );
+    let ends = 0;
+    for (const w of sets(4))
+      for (const asked of sets(4))
+        for (const reported of sets(4)) {
+          if (asked.some((n) => w.indexOf(n) >= 0) || reported.some((n) => asked.indexOf(n) < 0)) continue;
+          const failedRun = reported.length < asked.length;
+          for (const t of [null, 1, 2, 3, 4])
+            for (const pct of t === null ? [0] : [0, 30]) {
+              const r = settleFor(
+                four(w),
+                reported.map((n) => p(n)),
+                t === null ? null : tile(t, pct),
+                failedRun ? asked.map((n) => p(n)) : undefined,
+              );
+              if (!r || r.mode !== "end") continue;
+              ends++;
+              const n = [1, 2, 3, 4].filter((e) => p(e) === r.path)[0];
+              // in flight = the first episode asked for that was not reported
+              const inFlight = asked.filter((e) => reported.indexOf(e) < 0)[0];
+              expect(
+                w.indexOf(n) >= 0 || reported.indexOf(n) >= 0 || (failedRun && n === inFlight),
+                JSON.stringify({ w, asked, reported, t, pct, r }),
+              ).toBe(true);
+            }
+        }
+    expect(ends).toBeGreaterThan(50);
   });
 
   it("works across groups", () => {

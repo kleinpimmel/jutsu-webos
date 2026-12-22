@@ -47,6 +47,12 @@ are in English. Reference TV: LG OLED65E8 (2018), webOS 4.4.3, Magic Remote (poi
     behind it, onto the next episode in the site's order, watched or not. Any position save moves the tile onto the
     saved episode. An end mark without a viewed save moves the tile but the anime page does not show the episode as
     watched.
+  - An end mark must follow a save of the same episode (what the player does). Sent on its own it also resets the
+    saved position of another started episode, of the same or another anime: its tile drops to 0 %, its page loses
+    the progress bar and `episode_logged_start` and shows the episode as watched. Seen live in a session that had
+    played another episode before; the pair viewed save + end mark never did it (live 2026-12-22, each way twice in
+    the same setup; the save may sit at the last second or at any earlier position ≥ 74 s). A save sent with
+    `mark_as_restart=yes` for an episode that was finished earlier resets another episode the same way.
 - Front page `https://jut.su/` (logged in): «На очереди» blocks (`div.anime_next_block`, link, image, title,
   episode label, progress %), «Рекомендации», «Новые серии».
 - Anime page `/<slug>/`: title, poster, seasons (`h2.the-anime-season`), episode buttons

@@ -45,9 +45,20 @@ export interface Methods {
     };
     result: { sent: boolean; reply: string };
   };
-  /** the end mark (previously_viewed.php mark_as_restart=yes) */
+  /**
+   * The end of an episode: a «viewed» save at `positionS` (the last second when it is not given), then the end mark
+   * (previously_viewed.php mark_as_restart=yes). Always the two: an end mark that does not follow a save of the same
+   * episode makes the site reset the saved position of another started episode. A save the site refuses is answered
+   * as it is and no end mark follows.
+   */
   markEnded: {
-    params: CallBase & { path: string; pviewId: string; category: string; durationS?: number };
+    params: CallBase & {
+      path: string;
+      pviewId: string;
+      category: string;
+      durationS?: number;
+      positionS?: number;
+    };
     result: { reply: string };
   };
   /**
@@ -56,7 +67,8 @@ export interface Methods {
    * what the player sends at the end of an episode (a «viewed» save, then the end mark). The call works for
    * `MARK_BUDGET_MS` at most and reports what it finished: call again with the rest and the `pointer` it returned.
    * `settle` (after the last episode) puts the tile where it belongs when an older episode was marked: `end` = behind
-   * that (watched) episode, `resume` = back on that started episode.
+   * that watched episode (it is finished once more with the same pair, never an end mark alone), `resume` = back on
+   * that started episode.
    */
   markWatched: {
     params: CallBase & {
@@ -77,6 +89,7 @@ export interface Methods {
       marked: string[];
       /** the tile after this call; absent = not known */
       pointer?: QueuePointer | null;
+      /** the settle request went through; false = there was nothing to send; absent = not asked for, or it failed */
       settled?: boolean;
       /** the error that ended this call after it had finished `marked` (with nothing finished the call itself fails) */
       failed?: ErrorCode;

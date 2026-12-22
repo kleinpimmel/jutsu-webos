@@ -29,15 +29,20 @@ export function markTargets(d: AnimeDetails, choice: MarkChoice): EpisodeRef[] {
  * `marked` (page order) this names the one request that puts the tile where the viewer expects it (undefined = the
  * site leaves it right, or no request leads there):
  *  - the viewer's place: the tile showed an episode that is neither watched nor marked. It goes back there: a started
- *    episode by a save at its saved position (`resume`), an unstarted one by the end mark of the episode before it
- *    (`end`: the mark that had put the tile there, sent once more). An unstarted first episode cannot be reached: the
- *    tile stays behind the marked episode;
+ *    episode by a save at its saved position (`resume`), an unstarted one by finishing the episode before it once
+ *    more (`end`: what had put the tile there). An unstarted episode whose previous episode is neither watched nor
+ *    part of the run cannot be reached: the tile stays behind the marked episode;
  *  - otherwise the tile belongs on the first unwatched episode after the last marked one. The site puts it right
- *    behind the last marked episode: when watched episodes follow directly, the end mark of the last of them (`end`).
+ *    behind the last marked episode: when watched episodes follow directly, the last of them is finished once more
+ *    (`end`).
  *
- * `unsure`: the episodes of a run that failed. The site may hold more of them than `marked` says (a request that
- * went through unanswered, or only the first half of an episode's two requests), so a viewer's place outside them
- * is put back whatever `marked` says.
+ * `end` is only ever asked for an episode that is watched, was just marked, or was in flight when the run failed
+ * (the first of `unsure` that was not reported): the service sends its viewed save and end mark, the pair of the
+ * site player, and the page then shows it as watched. An episode the run never reached is not marked for it.
+ *
+ * `unsure`: the episodes of a run that failed, in page order. The site may hold more of them than `marked` says (a
+ * request that went through unanswered, or only the first half of an episode's two requests), so a viewer's place
+ * outside them is put back whatever `marked` says.
  */
 export function settleFor(
   d: AnimeDetails,
@@ -54,7 +59,11 @@ export function settleFor(
     isMarked[p] = touched[p] = true;
     last = Math.max(last, indexOfPath(all, p));
   }
-  for (const p of unsure || []) touched[p] = true;
+  let inFlight: string | undefined;
+  for (const p of unsure || []) {
+    touched[p] = true;
+    if (inFlight === undefined && !isMarked[p]) inFlight = p;
+  }
 
   if (tile && !touched[tile.path]) {
     const at = indexOfPath(all, tile.path);
@@ -64,7 +73,12 @@ export function settleFor(
     } else if (!all[at].watched) {
       if (!unsure && at === last + 1) return undefined; // the tile lands there by itself
       if (tile.progressPct > 0) return { path: tile.path, mode: "resume" };
-      return at > 0 ? { path: all[at - 1].path, mode: "end" } : undefined;
+      // `end` finishes that episode once more (its viewed save and end mark): only one that is watched already,
+      // was just marked, or was being marked when the run failed (half of its two requests may have gone through)
+      const before = at > 0 ? all[at - 1] : undefined;
+      return before && (before.watched || isMarked[before.path] === true || before.path === inFlight)
+        ? { path: before.path, mode: "end" }
+        : undefined;
     }
   }
   if (last < 0) return undefined;

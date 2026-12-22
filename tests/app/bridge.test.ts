@@ -201,13 +201,17 @@ describe("call timeouts (real http transport)", () => {
     globalThis.fetch = (() => new Promise(() => undefined)) as unknown as typeof fetch;
   };
 
-  it("progress and markEnded wait 90 s, others 30 s", async () => {
+  it("progress waits 90 s, markEnded (two site requests) 150 s, others 30 s", async () => {
     vi.useFakeTimers();
     hang();
     let progressDone = false;
+    let endDone = false;
     let homeErr: unknown = null;
     const pr = call("progress", {} as never).catch(() => {
       progressDone = true;
+    });
+    const en = call("markEnded", {} as never).catch(() => {
+      endDone = true;
     });
     const hm = call("home", {}).catch((e) => {
       homeErr = e;
@@ -219,5 +223,9 @@ describe("call timeouts (real http transport)", () => {
     await vi.advanceTimersByTimeAsync(60001);
     await pr;
     expect(progressDone).toBe(true);
+    expect(endDone).toBe(false);
+    await vi.advanceTimersByTimeAsync(60001);
+    await en;
+    expect(endDone).toBe(true);
   });
 });
