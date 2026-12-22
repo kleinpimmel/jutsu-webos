@@ -198,3 +198,22 @@
   background-position: center;
   opacity: 0.6;
 }
+
+/* «Выбрать серию»: a fixed note at the top while OK on an episode marks it instead of playing it (the header is
+   scrolled away once the focus is in the grid, so the note cannot live there). */
+.anime-pick {
+  position: fixed;
+  top: var(--margin-y);
+  left: 50%;
+  max-width: 80rem;
+  padding: 1rem 2.5rem;
+  border-radius: var(--r-pill);
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-size: 2rem;
+  line-height: 2.75rem;
+  font-weight: 700;
+  white-space: nowrap;
+  transform: translate3d(-50%, 0, 0);
+  z-index: 25;
+}

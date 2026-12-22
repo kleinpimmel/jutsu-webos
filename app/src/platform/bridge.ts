@@ -7,9 +7,9 @@ import { fakeTransport } from "./fake";
 import { storage } from "./storage";
 
 export const CALL_TIMEOUT_MS = 30000;
-/** progress saves and the end mark: the service may retry the site for up to ~63 s before it answers */
+/** progress saves, the end mark and manual marking: the service may retry the site for up to ~63 s before it answers */
 export const LONG_CALL_TIMEOUT_MS = 90000;
-const LONG_CALLS: string[] = ["progress", "markEnded"];
+const LONG_CALLS: string[] = ["progress", "markEnded", "markWatched"];
 
 export function timeoutFor(method: string): number {
   return LONG_CALLS.indexOf(method) >= 0 ? LONG_CALL_TIMEOUT_MS : CALL_TIMEOUT_MS;

@@ -11,7 +11,8 @@ import { EpisodeCard } from "../ui/Cards";
 import { Dialog } from "../ui/Dialog";
 import { ErrorState } from "../ui/ErrorState";
 import { Skeleton } from "../ui/Feedback";
-import { useKeys } from "../ui/hooks";
+import { useBack, useKeys } from "../ui/hooks";
+import { openDialog } from "../ui/overlay";
 import { Page } from "../ui/Page";
 import { offsetWithin, setTranslate, uiScale } from "../ui/scrollers";
 import {
@@ -23,6 +24,9 @@ import {
   primaryLabel,
   seasonTabLabel,
 } from "./anime-model";
+import { hasFilms, withMarked } from "./mark-model";
+import type { MarkChoice } from "./mark-model";
+import { runMarking } from "./marking";
 import { bgImage, PointerBack } from "./parts";
 import "../styles/screens-anime.css";
 
@@ -99,7 +103,7 @@ function SeasonTabs(props: {
                 return true;
               }}
             >
-              {seasonTabLabel(g.title)}
+              {seasonTabLabel(g)}
             </Chip>
           ))}
           <div class="season-end" />
@@ -193,6 +197,8 @@ export function Anime(props: { slug?: string; episodePath?: string }) {
   const [focusedIdx, setFocusedIdx] = useState(initLoc ? initLoc.index : place ? place.index : -1);
   const [focusPath, setFocusPath] = useState(initLoc ? wantPath : "");
   const [more, setMore] = useState(false);
+  // «Отметить просмотренным» → «Выбрать серию»: OK on an episode offers to mark it instead of playing it
+  const [picking, setPicking] = useState(false);
   const [longDesc, setLongDesc] = useState(false);
   const descEl = useRef<HTMLParagraphElement>(null);
   const alive = useRef(true);
@@ -255,6 +261,20 @@ export function Anime(props: { slug?: string; episodePath?: string }) {
     return true;
   });
 
+  useBack(() => {
+    setPicking(false);
+    return true;
+  }, picking);
+
+  // picking starts from a dialog: by the time this runs the dialog is gone and has given the focus back to the
+  // button, so the focus can go on to the episodes
+  const toEpisodes = useRef<() => string | undefined>(() => undefined);
+  useEffect(() => {
+    if (!picking) return;
+    const to = toEpisodes.current();
+    if (to) engine.focus(to);
+  }, [picking]);
+
   const play = (ep: EpisodeRef) => {
     if (!data) return;
     places[slug] = { season: sIdx, index: Math.max(0, episodes.indexOf(ep)) };
@@ -296,11 +316,89 @@ export function Anime(props: { slug?: string; episodePath?: string }) {
     return "a-ep-" + (hit || eps[0]).path;
   };
 
+  toEpisodes.current = downTarget;
+  // one group has nothing to switch: no strip (an untitled single season used to show as an empty tab)
+  const showTabs = groups.length > 1;
+
   // Down from the buttons goes to the selected season tab (a fresh move, so the anchor x restarts)
   const toTab = (k: string): boolean => {
     if (k !== "down" || groups.length === 0) return false;
-    engine.focus("a-tab-" + Math.min(seasonRef.current, groups.length - 1));
+    const to = showTabs ? "a-tab-" + Math.min(seasonRef.current, groups.length - 1) : downTarget();
+    if (!to) return false;
+    engine.focus(to);
     return true;
+  };
+
+  const mark = (choice: MarkChoice) => {
+    setPicking(false);
+    runMarking(data, choice).then((r) => {
+      // after an error the site may hold more marks than were reported: read it again as well
+      if (r.marked.length === 0 && !r.error) return;
+      delete pages[slug]; // the next visit reads the site again
+      if (!alive.current) return;
+      setData((cur) => (cur ? withMarked(cur, r.marked) : cur));
+      load();
+    });
+  };
+
+  const openMarkMenu = () => {
+    const close = openDialog({
+      title: t("mark.title"),
+      text: t("mark.menu.text"),
+      stack: true,
+      onClose: () => close(),
+      actions: [
+        {
+          id: "all",
+          label: hasFilms(data) ? t("mark.all_films") : t("mark.all"),
+          onSelect: () => {
+            close();
+            mark({ kind: "all" });
+          },
+        },
+        {
+          id: "pick",
+          label: t("mark.pick"),
+          onSelect: () => {
+            close();
+            setPicking(true);
+          },
+        },
+        { id: "cancel", label: t("common.cancel"), onSelect: () => close() },
+      ],
+    });
+  };
+
+  const pickEpisode = (ep: EpisodeRef) => {
+    const g = groups[sIdx];
+    const first = sIdx === 0 && episodes.indexOf(ep) === 0;
+    const actions = [
+      {
+        id: "upto",
+        label: first ? t("mark.this") : t("mark.upto"),
+        onSelect: () => {
+          close();
+          mark(first ? { kind: "only", path: ep.path } : { kind: "upTo", path: ep.path });
+        },
+      },
+    ];
+    if (!first && !ep.watched)
+      actions.push({
+        id: "only",
+        label: t("mark.only"),
+        onSelect: () => {
+          close();
+          mark({ kind: "only", path: ep.path });
+        },
+      });
+    actions.push({ id: "cancel", label: t("common.cancel"), onSelect: () => close() });
+    const close = openDialog({
+      title: showTabs && g ? seasonTabLabel(g) + t("player.subtitle_sep") + ep.label : ep.label,
+      text: first ? undefined : t("mark.pick.text"),
+      stack: true,
+      onClose: () => close(),
+      actions,
+    });
   };
 
   const facts = factsLine(data);
@@ -356,11 +454,21 @@ export function Anime(props: { slug?: string; episodePath?: string }) {
                       {t("anime.details")}
                     </Button>
                   ) : null}
+                  {storage.isSignedIn() && groups.length > 0 ? (
+                    <Button
+                      id="a-mark"
+                      icon={picking ? undefined : "check"}
+                      onKey={toTab}
+                      onEnter={picking ? () => setPicking(false) : openMarkMenu}
+                    >
+                      {picking ? t("mark.pick.cancel") : t("mark.title")}
+                    </Button>
+                  ) : null}
                 </div>
               </FocusZone>
             </div>
           </header>
-          {groups.length > 0 ? (
+          {showTabs ? (
             <SeasonTabs
               groups={groups}
               selected={sIdx}
@@ -385,11 +493,16 @@ export function Anime(props: { slug?: string; episodePath?: string }) {
               lastIdx.current[seasonRef.current] = i;
               setFocusedIdx(i);
             }}
-            onPlay={play}
+            onPlay={picking ? pickEpisode : play}
           />
         </div>
       </Page>
       <PointerBack id="anime-back" />
+      {picking ? (
+        <div class="anime-pick" role="status">
+          {t("mark.pick.hint")}
+        </div>
+      ) : null}
       {more ? (
         <Dialog
           title={data.title}

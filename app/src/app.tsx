@@ -63,6 +63,7 @@ export function App() {
             return true;
           }
           if (!c || c.name === "login" || c.name === "player") return false;
+          if (dialogLayer.get()) return false; // a modal dialog is up: nothing behind it reacts
           if (k.key === "red") nav.tab("search");
           else if (k.key === "green") nav.tab("catalog");
           else if (k.key === "yellow") emitRefresh();
@@ -80,8 +81,15 @@ export function App() {
     onRelaunch: (p) => {
       setExitOpen(false);
       const intent = parseLaunch(p);
-      if (intent) applyIntent(intent);
-      else emitRelaunch(p);
+      if (intent) {
+        // a deep link takes the screen: a dialog left open would trap the keys of what it opens
+        const open = dialogLayer.get();
+        if (open) {
+          open.onClose();
+          dialogLayer.set(null);
+        }
+        applyIntent(intent);
+      } else emitRelaunch(p);
     },
   });
 

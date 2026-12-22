@@ -672,6 +672,17 @@ body.pointer-mode .row-chev {
 .dialog-actions .btn {
   margin-right: 2rem;
 }
+.dialog-actions.is-stack {
+  display: block;
+}
+.dialog-actions.is-stack .btn {
+  margin-right: 0;
+  margin-top: 1rem;
+  justify-content: center;
+}
+.dialog-actions.is-stack .btn:first-child {
+  margin-top: 0;
+}
 
 .error-state {
   display: flex;

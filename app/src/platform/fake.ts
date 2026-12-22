@@ -127,6 +127,21 @@ function fakeArt(items: unknown): Record<string, unknown> {
   return out;
 }
 
+/** episodes marked through `markWatched` in this page load */
+const fakeMarked: { [path: string]: boolean } = {};
+
+function withFakeMarks(d: AnimeDetails): AnimeDetails {
+  return {
+    ...d,
+    seasons: d.seasons.map((g) => ({
+      ...g,
+      episodes: g.episodes.map((e) =>
+        fakeMarked[e.path] ? { ...e, watched: true, progressPct: undefined } : e,
+      ),
+    })),
+  };
+}
+
 export function fakeTransport(method: string, params: Record<string, unknown>): Promise<Raw> {
   const wait = <T>(v: T) => new Promise<T>((res) => setTimeout(() => res(v), 250));
   const session = { cookies: [], login: "demo_user" };
@@ -139,8 +154,10 @@ export function fakeTransport(method: string, params: Record<string, unknown>): 
       return wait({ ok: true, data: { version: "fake", node: "v0" } });
     case "logout":
       return wait({ ok: true, data: {} });
-    case "home":
-      return wait({ ok: true, data: realHome(params) });
+    case "home": {
+      const h = realHome(params);
+      return wait({ ok: true, data: { ...h, queue: h.queue.filter((q) => !fakeMarked[q.episodePath]) } });
+    }
     case "search":
       return wait({ ok: true, data: realSearch(String(params.query || "")) });
     case "filters":
@@ -148,11 +165,20 @@ export function fakeTransport(method: string, params: Record<string, unknown>): 
     case "catalog":
       return wait({ ok: true, data: realCatalog(Number(params.page) || 1) });
     case "anime":
-      return wait({ ok: true, data: realAnime(String(params.slug)) || anime(String(params.slug)) });
+      return wait({
+        ok: true,
+        data: withFakeMarks(realAnime(String(params.slug)) || anime(String(params.slug))),
+      });
     case "progress":
       return wait({ ok: true, data: { sent: true, reply: "ok" } });
     case "markEnded":
       return wait({ ok: true, data: { reply: "ok" } });
+    case "markWatched": {
+      // three per call so the progress dialog moves; the marks live until the page is reloaded
+      const paths = (Array.isArray(params.paths) ? (params.paths as string[]) : []).slice(0, 3);
+      for (const p of paths) fakeMarked[p] = true;
+      return wait({ ok: true, data: { marked: paths, pointer: null } });
+    }
     // WP-V
     case "episode":
       return wait(fakeEpisode(String(params.path)));

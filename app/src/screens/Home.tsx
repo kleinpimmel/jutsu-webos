@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
-import type { ErrorCode, Home as HomeData, QueueItem } from "../../../shared/types";
+import type { AnimeDetails, ErrorCode, Home as HomeData, QueueItem } from "../../../shared/types";
 import { queryOfCard, useArtImage } from "../art";
-import { FocusZone } from "../focus";
+import { FocusZone, engine } from "../focus";
 import { t } from "../i18n/ru";
 import { nav, onRefresh } from "../nav";
 import { call, isServiceError } from "../platform/bridge";
@@ -10,7 +10,9 @@ import { Button } from "../ui/Button";
 import { PosterCard } from "../ui/Cards";
 import { ErrorState } from "../ui/ErrorState";
 import { Skeleton } from "../ui/Feedback";
+import { useKeys } from "../ui/hooks";
 import { Icon } from "../ui/Icon";
+import { contextHints, dialogLayer, openDialog } from "../ui/overlay";
 import { Page } from "../ui/Page";
 import { Row } from "../ui/Row";
 import {
@@ -23,6 +25,7 @@ import {
   uniqueIds,
 } from "./home-model";
 import type { HomeSlot } from "./home-model";
+import { runMarking } from "./marking";
 import { bgImage, revealByClass } from "./parts";
 import "../styles/screens-home.css";
 
@@ -106,6 +109,25 @@ function Hero(props: { item: QueueItem; onEdge: ZoneEdge }) {
   );
 }
 
+/** The page data `runMarking` needs to finish just the episode a tile shows (no anime page is read for that). */
+function tileAsAnime(q: QueueItem): AnimeDetails {
+  return {
+    slug: q.slug,
+    title: q.title,
+    poster: q.poster,
+    genres: [],
+    ongoing: false,
+    seasons: [
+      {
+        title: "",
+        episodes: [
+          { path: q.episodePath, number: q.number, kind: "episode", label: q.episodeLabel, watched: false },
+        ],
+      },
+    ],
+  };
+}
+
 /** Reload policy: at most one request in flight, a manual refresh at most once per second. */
 const MIN_RELOAD_MS = 1000;
 const CLOUDFLARE_RETRY_MS = [60000, 120000, 300000];
@@ -169,6 +191,91 @@ export function Home() {
 
   const rows = useMemo(() => (data ? composeHome(data) : null), [data]);
   const signIn = () => nav.push("login", {});
+
+  // «Отметить просмотренным» from Home: the blue key on the hero or a «Продолжить» / «На очереди» tile (the legend
+  // names it while such a tile has the focus; elsewhere blue stays «Настройки»)
+  const tiles = useMemo(() => {
+    const m: { [id: string]: QueueItem } = {};
+    if (!rows) return m;
+    if (rows.hero) m["h-hero-play"] = m["h-hero-all"] = rows.hero;
+    uniqueIds(
+      "h-c",
+      rows.continueItems.map((q) => q.slug),
+    ).forEach((id, i) => (m[id] = rows.continueItems[i]));
+    uniqueIds(
+      "h-q",
+      rows.queueItems.map((q) => q.slug),
+    ).forEach((id, i) => (m[id] = rows.queueItems[i]));
+    return m;
+  }, [rows]);
+  // told by the focus engine, not by state: a re-render of the whole screen on every arrow press is too slow on a TV
+  useEffect(() => {
+    let shown = false;
+    const apply = (id: string | null): void => {
+      const on = !!(id && tiles[id]);
+      if (on === shown) return;
+      shown = on;
+      contextHints.set(
+        on
+          ? [
+              { color: "red", label: t("hint.red") },
+              { color: "green", label: t("hint.green") },
+              { color: "yellow", label: t("hint.yellow") },
+              { color: "blue", label: t("mark.hint") },
+            ]
+          : null,
+      );
+    };
+    apply(engine.current);
+    const off = engine.onFocusChange(apply);
+    return () => {
+      off();
+      if (shown) contextHints.set(null);
+    };
+  }, [tiles]);
+
+  const markTile = (q: QueueItem, all: boolean) => {
+    const run = all
+      ? runMarking(() => call("anime", { slug: q.slug }), { kind: "all" })
+      : runMarking(tileAsAnime(q), { kind: "only", path: q.episodePath }, true);
+    run.then(() => {
+      // the run read the front page whenever it reached the site: show what it found (also when it marked nothing)
+      if (!alive.current) return;
+      const c = storage.getHomeCache();
+      if (cacheMatches(c, storage.isSignedIn())) setData(c);
+      else load(false);
+    });
+  };
+  useKeys((k) => {
+    const q = engine.current ? tiles[engine.current] : undefined;
+    if (k.key !== "blue" || !q || dialogLayer.get()) return false;
+    const close = openDialog({
+      title: q.title,
+      text: q.episodeLabel,
+      stack: true,
+      onClose: () => close(),
+      actions: [
+        {
+          id: "this",
+          label: t("mark.this_episode"),
+          onSelect: () => {
+            close();
+            markTile(q, false);
+          },
+        },
+        {
+          id: "all",
+          label: t("mark.whole"),
+          onSelect: () => {
+            close();
+            markTile(q, true);
+          },
+        },
+        { id: "cancel", label: t("common.cancel"), onSelect: () => close() },
+      ],
+    });
+    return true;
+  });
 
   if (!rows) {
     if (errCode)

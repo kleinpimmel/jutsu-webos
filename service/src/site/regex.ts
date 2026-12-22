@@ -16,6 +16,9 @@ export const FRONT_PAGE = "/";
 export const LOGIN_PATH = "/"; // the login form is rendered on every page
 export const AJAX_PREVIOUSLY_VIEWED = "/engine/ajax/previously_viewed.php";
 export const AJAX_PREVIOUSLY_VIEWED_TIME = "/engine/ajax/previously_viewed_time.php";
+// the «На очереди» tile's own buttons («Просмотрено» / «Не показывать»), POST from custom.js
+export const AJAX_NEXT_ACTION = "/engine/ajax/anime_next_action.php";
+export const NEXT_ACTION_WATCHED = "watched";
 export const AJAX_OK = "ok";
 
 // --- player facts (from the site's custom_player.js) ---

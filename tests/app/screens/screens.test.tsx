@@ -11,10 +11,21 @@ import { storage } from "../../../app/src/platform/storage";
 import { forgetCatalog } from "../../../app/src/screens/Catalog";
 import { forgetSearch } from "../../../app/src/screens/Search";
 import { voice } from "../../../app/src/platform/voice";
+import { dialogLayer } from "../../../app/src/ui/overlay";
 import type { AnimeDetails, CatalogPage, Home } from "../../../shared/types";
 
 const wait = (ms = 10) => new Promise((r) => setTimeout(r, ms));
-const KEYS: Record<string, number> = { up: 38, down: 40, left: 37, right: 39, enter: 13, back: 461 };
+const KEYS: Record<string, number> = {
+  up: 38,
+  down: 40,
+  left: 37,
+  right: 39,
+  enter: 13,
+  back: 461,
+  red: 403,
+  green: 404,
+  blue: 406,
+};
 
 async function press(name: keyof typeof KEYS) {
   await act(async () => {
@@ -74,6 +85,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.restoreAllMocks();
+  dialogLayer.set(null);
   off();
   render(null, root);
   setTransport(null);
@@ -547,3 +559,278 @@ describe("Search results", () => {
     expect(text(".empty-note-text")).toBe("Проверьте написание или попробуйте другое название");
   });
 });
+
+const signIn = () => storage.setSession({ cookies: [], login: "demo" });
+const callsOf = (method: string) => sent.filter((c) => c.method === method);
+
+/** a one-group anime of `n` unwatched episodes under its own slug (the page caches by slug) */
+function plainAnime(slug: string, n: number, groupTitle = ""): AnimeDetails {
+  return {
+    slug,
+    title: "Тест " + slug,
+    poster: "p",
+    genres: [],
+    ongoing: false,
+    seasons: [
+      {
+        title: groupTitle,
+        episodes: Array.from({ length: n }, (_x, i) => ({
+          path: slug + "/episode-" + (i + 1) + ".html",
+          number: i + 1,
+          kind: "episode" as const,
+          label: i + 1 + " серия",
+          watched: false,
+        })),
+      },
+    ],
+  };
+}
+
+async function openAnime(slug: string) {
+  replies.home = () => ok(HOME);
+  await mount("home");
+  act(() => nav.push("anime", { slug }));
+  await settle();
+  await focusIs("a-primary");
+}
+
+describe("Anime page, season tabs", () => {
+  it("a single untitled group renders no tab strip; Down from the button lands on an episode", async () => {
+    replies.anime = () => ok(plainAnime("tabs1", 3));
+    await openAnime("tabs1");
+    expect(root.querySelector(".season-tabs")).toBeNull();
+    expect(ids()).not.toContain("a-tab-0");
+    expect(root.querySelectorAll(".ep-cell")).toHaveLength(3);
+    await press("down");
+    await until(() => (engine.current || "").indexOf("a-ep-") === 0);
+    expect(engine.current).toBe("a-ep-tabs1/episode-1.html");
+  });
+
+  it("two groups still render the tabs", async () => {
+    replies.anime = () => ok({ ...ANIME, slug: "tabs2" });
+    await openAnime("tabs2");
+    expect(root.querySelector(".season-tabs")).not.toBeNull();
+    expect(ids()).toEqual(expect.arrayContaining(["a-tab-0", "a-tab-1"]));
+    await press("down");
+    expect(engine.current).toBe("a-tab-0");
+  });
+});
+
+describe("Anime page, «Отметить просмотренным»", () => {
+  it("the button is there for an account and absent when anonymous", async () => {
+    replies.anime = () => ok(plainAnime("mk0", 2));
+    await openAnime("mk0");
+    expect(ids()).not.toContain("a-mark");
+    render(null, root);
+    signIn();
+    replies.anime = () => ok(plainAnime("mk0b", 2));
+    await openAnime("mk0b");
+    expect(ids()).toContain("a-mark");
+    expect(text("#a-mark, [data-fid='a-mark']")).toBe("Отметить просмотренным");
+  });
+
+  it("«Все серии» marks everything on the site and the grid shows it", async () => {
+    signIn();
+    let done = false;
+    replies.anime = () => {
+      const d = plainAnime("mk1", 3);
+      if (done) d.seasons[0].episodes.forEach((e) => (e.watched = true));
+      return ok(d);
+    };
+    replies.markWatched = (params) => {
+      done = true;
+      return ok({ marked: params.paths, pointer: null });
+    };
+    await openAnime("mk1");
+    expect(root.querySelectorAll(".ep.is-watched")).toHaveLength(0);
+    engine.focus("a-mark");
+    await press("enter");
+    await focusIs("dlg-all");
+    expect(text(".dialog-title")).toBe("Отметить просмотренным");
+    expect(ids()).toEqual(expect.arrayContaining(["dlg-all", "dlg-pick", "dlg-cancel"]));
+    await press("enter");
+    await until(() => root.querySelectorAll(".ep.is-watched").length === 3);
+    expect(root.querySelectorAll(".ep.is-watched")).toHaveLength(3);
+    expect(callsOf("markWatched")).toHaveLength(1);
+    expect(callsOf("markWatched")[0].params).toMatchObject({
+      slug: "mk1",
+      paths: ["mk1/episode-1.html", "mk1/episode-2.html", "mk1/episode-3.html"],
+    });
+  });
+
+  it("a marking that failed reads the page again (the site may hold more than was reported)", async () => {
+    signIn();
+    replies.anime = () => ok(plainAnime("mk3", 3));
+    replies.markWatched = () => ({ ok: false, code: "network", message: "timeout" });
+    await openAnime("mk3");
+    const before = callsOf("anime").length;
+    engine.focus("a-mark");
+    await press("enter");
+    await focusIs("dlg-all");
+    await press("enter");
+    await until(() => text(".dialog-title") === "Не получилось отметить");
+    expect(text(".dialog-title")).toBe("Не получилось отметить");
+    await until(() => callsOf("anime").length > before);
+    expect(callsOf("anime").length).toBe(before + 1);
+  });
+
+  it("a deep link closes the dialog that is open", async () => {
+    signIn();
+    replies.anime = (params) => ok(plainAnime(String(params.slug), 2));
+    await openAnime("mk4");
+    engine.focus("a-mark");
+    await press("enter");
+    await focusIs("dlg-all");
+    await act(async () => {
+      document.dispatchEvent(new CustomEvent("webOSRelaunch", { detail: { action: "anime", slug: "mk5" } }));
+      await wait(5);
+    });
+    await until(() => nav.current()?.props.slug === "mk5");
+    expect(dialogLayer.get()).toBeNull();
+    expect(nav.current()?.props.slug).toBe("mk5");
+    await until(() => (engine.current || "").indexOf("dlg-") !== 0);
+    expect(engine.current || "").not.toMatch(/^dlg-/);
+  });
+
+  it("«Выбрать серию» enters pick mode: OK on an episode opens its dialog, Back leaves the mode", async () => {
+    signIn();
+    replies.anime = () => ok(plainAnime("mk2", 3));
+    await openAnime("mk2");
+    engine.focus("a-mark");
+    await press("enter");
+    await focusIs("dlg-all");
+    await press("down");
+    expect(engine.current).toBe("dlg-pick");
+    await press("enter");
+    await until(() => root.querySelector(".anime-pick") !== null);
+    expect(root.querySelector(".anime-pick")).not.toBeNull();
+    // the focus goes to the episodes by itself once the dialog is gone
+    await until(() => (engine.current || "").indexOf("a-ep-") === 0);
+    expect(engine.current).toMatch(/^a-ep-mk2\//);
+    engine.focus("a-ep-mk2/episode-2.html");
+    await focusIs("a-ep-mk2/episode-2.html");
+    await press("enter");
+    await focusIs("dlg-upto");
+    expect(nav.current()?.name).toBe("anime");
+    expect(ids()).toEqual(expect.arrayContaining(["dlg-upto", "dlg-only", "dlg-cancel"]));
+    await press("back"); // closes the dialog, still picking
+    await settle();
+    expect(root.querySelector(".anime-pick")).not.toBeNull();
+    expect(nav.current()?.name).toBe("anime");
+    await press("back"); // leaves the pick mode
+    await until(() => root.querySelector(".anime-pick") === null);
+    expect(root.querySelector(".anime-pick")).toBeNull();
+    expect(nav.current()?.name).toBe("anime");
+    expect(callsOf("markWatched")).toHaveLength(0);
+  });
+});
+
+describe("Home, «Просмотрено» on the blue key", () => {
+  const REFRESHED: Home = { ...HOME, queue: [HOME.queue[1], HOME.queue[2]] };
+  const JJK_ALL: AnimeDetails = {
+    slug: "jjk",
+    title: "Магическая битва",
+    poster: "p",
+    genres: [],
+    ongoing: false,
+    seasons: [
+      {
+        title: "",
+        episodes: [13, 14].map((n) => ({
+          path: "jjk/season-1/episode-" + n + ".html",
+          number: n,
+          kind: "episode" as const,
+          label: n + " серия",
+          watched: false,
+        })),
+      },
+    ],
+  };
+  let marked: boolean;
+  beforeEach(() => {
+    signIn();
+    marked = false;
+    replies.home = () => ok(marked ? REFRESHED : HOME);
+    replies.anime = () => ok(JJK_ALL);
+    replies.markWatched = (params) => {
+      marked = true;
+      return ok({ marked: params.paths, pointer: null });
+    };
+  });
+
+  it("the legend names «Просмотрено» on the hero and «Настройки» elsewhere; blue elsewhere opens Settings", async () => {
+    await mount("home", "h-hero-play");
+    await until(() => text(".hintbar").indexOf("Просмотрено") >= 0);
+    expect(text(".hintbar")).toContain("Просмотрено");
+    expect(text(".hintbar")).not.toContain("Настройки");
+    engine.focus("h-r-bleach");
+    await until(() => text(".hintbar").indexOf("Настройки") >= 0);
+    expect(text(".hintbar")).toContain("Настройки");
+    expect(text(".hintbar")).not.toContain("Просмотрено");
+    await press("blue");
+    expect(nav.current()?.name).toBe("settings");
+  });
+
+  it("colour keys do nothing behind an open dialog", async () => {
+    await mount("home", "h-hero-play");
+    await press("blue");
+    await focusIs("dlg-this");
+    for (const key of ["blue", "red", "green"] as const) {
+      await press(key);
+      expect(nav.current()?.name).toBe("home");
+      expect(text(".dialog-title")).toBe("Магическая битва");
+      expect(engine.current).toBe("dlg-this");
+    }
+  });
+
+  it("blue on the hero opens the dialog titled with the anime; «Эту серию» sends one call with the tile's episode", async () => {
+    await mount("home", "h-hero-play");
+    await press("blue");
+    await focusIs("dlg-this");
+    expect(text(".dialog-title")).toBe("Магическая битва");
+    expect(ids()).toEqual(expect.arrayContaining(["dlg-this", "dlg-all", "dlg-cancel"]));
+    await press("enter");
+    await until(() => text(".home-hero-title") === "Атака титанов");
+    expect(callsOf("markWatched")).toHaveLength(1);
+    expect(callsOf("markWatched")[0].params).toMatchObject({
+      slug: "jjk",
+      paths: ["jjk/season-1/episode-14.html"],
+    });
+    expect("following" in callsOf("markWatched")[0].params).toBe(false); // a one-episode stub: nothing follows
+    expect(callsOf("anime")).toHaveLength(0);
+    expect(ids()).not.toContain("h-c-jjk");
+    expect(storage.getHomeCache()?.queue).toHaveLength(2);
+  });
+
+  it("«Весь сериал» reads the anime page first, marks its episodes and Home shows the refreshed queue", async () => {
+    await mount("home", "h-hero-all");
+    await press("blue");
+    await focusIs("dlg-this");
+    await press("down");
+    expect(engine.current).toBe("dlg-all");
+    await press("enter");
+    await until(() => text(".home-hero-title") === "Атака титанов");
+    const order = sent.map((c) => c.method);
+    expect(callsOf("anime")[0].params).toMatchObject({ slug: "jjk" });
+    expect(order.indexOf("anime")).toBeLessThan(order.indexOf("markWatched"));
+    expect(callsOf("markWatched")[0].params).toMatchObject({
+      slug: "jjk",
+      paths: ["jjk/season-1/episode-13.html", "jjk/season-1/episode-14.html"],
+      following: ["jjk/season-1/episode-14.html", null],
+    });
+    expect(text(".home-hero-title")).toBe("Атака титанов");
+  });
+
+  it("blue on a recommendation tile still opens Settings", async () => {
+    await mount("home", "h-hero-play");
+    engine.focus("h-r-bleach");
+    await focusIs("h-r-bleach");
+    await press("blue");
+    expect(nav.current()?.name).toBe("settings");
+    expect(dialogLayerTitle()).toBeNull();
+  });
+});
+
+function dialogLayerTitle(): string | null {
+  return dialogLayer.get() ? dialogLayer.get()!.title : null;
+}

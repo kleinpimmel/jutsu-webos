@@ -126,7 +126,26 @@ player executes through the bridge. Rules:
 - the end (first of): P ≥ outro start; P ≥ D − clamp(3 % D, 10, 90); `ended`. One end mark per play;
 - autoplay: after the end, next episode exists and autoplay on → 10 s countdown overlay; after 3 autoplayed episodes
   without any key press, «Вы ещё смотрите?» pauses (OLED + sleep protection);
-- never `dontshow`; never `anime_next_action` at all in v1.
+- never `dontshow`; the player never calls `anime_next_action`.
+
+**Marking by hand** (`markWatched`, PRODUCT.md §5.12; `app/src/screens/marking.ts` + pure `mark-model.ts`,
+`service/src/handlers.ts`). The app works out the episodes (page order, watched ones dropped) and calls the service in
+chunks: at most `MARK_MAX_PATHS` paths per call, and a call stops starting new episodes after `MARK_BUDGET_MS`, so the
+progress dialog moves and «Остановить» takes effect between calls. Each call carries the tile (`pointer`: object, `null`
+= none, absent = read the front page) and, per path, the episode that follows it on the page (`following`). The service
+finishes the tile's own episode with the tile's «Просмотрено» (one request, front-page hash) and accepts it only when
+the site's answer names the following episode (or `okend` for the last one; without `following`, Home's «Эту серию», any
+other episode in the answer counts); any other episode, and any answer that
+does not fit, goes the player's way (episode page → viewed save → end mark), after which the tile is read again. The
+reply returns the tile for the next call. A call that fails after it finished some episodes answers with them and the
+error code (`failed`); with nothing finished the call itself fails. The service runs one `markWatched` per account and
+anime at a time, in arrival order, so a call the app stopped waiting for is never overtaken by the next one. When the
+run ends (also stopped or failed) one `settle` call puts the tile where it belongs. The anime cache of the service is
+dropped; the app re-reads the page and Home, after an error as well. After a failed call the site may hold more than
+was reported, so a tile that showed an episode outside the run is put back in any case (except an unstarted first episode, which
+no request reaches); beyond that the settle is
+worked out from the reported marks only (known limit: the marks of a call the app gave up on are not in its count). A deep link that arrives meanwhile closes the
+progress dialog and stops the run after the running call.
 
 ## 7. Session, credentials, settings (app/src/platform/storage.ts)
 
@@ -135,7 +154,7 @@ successful sign-in; used for a silent re-login on `login_required`), `jutsu.sett
 (`autoplay`, `skipOpening`, `skipEnding`, `quality`, `videoMode`), `jutsu.cache.home` (last home for an instant
 first paint). Sign out removes all `jutsu.*` keys and bumps a session generation counter: service replies that were already
 in flight (they started before the sign-out) never write their session back. A failed `login` reply never stores a session.
-Bridge timeouts: 30 s, `progress` / `markEnded` 90 s (the service may retry the site for ~63 s). Nothing leaves the TV except requests to jut.su and the video host.
+Bridge timeouts: 30 s, `progress` / `markEnded` / `markWatched` 90 s (the service may retry the site for ~63 s). Nothing leaves the TV except requests to jut.su and the video host.
 
 **Phone sign-in (`service/src/pair.ts`).** Methods `pairStart`, `pairPoll`, `pairResult`, `pairStop` (shared/api.ts). The
 credentials travel **phone → TV over the home LAN in plain HTTP** (`http://<TV address>:47800/p/<code>`, port 47800 or a

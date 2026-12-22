@@ -3,6 +3,9 @@ import {
   SITE,
   browsePath,
   loginForm,
+  manualViewedPositionS,
+  nextWatchedForm,
+  parseNextWatched,
   saveRequest,
   searchForm,
   viewedEndParams,
@@ -15,6 +18,7 @@ describe("SITE constants", () => {
     expect(SITE.ENCODING).toBe("windows-1251");
     expect(SITE.AJAX_PREVIOUSLY_VIEWED).toBe("/engine/ajax/previously_viewed.php");
     expect(SITE.AJAX_PREVIOUSLY_VIEWED_TIME).toBe("/engine/ajax/previously_viewed_time.php");
+    expect(SITE.AJAX_NEXT_ACTION).toBe("/engine/ajax/anime_next_action.php");
     expect(SITE.SEARCH_PATH).toBe("/anime/");
     expect(SITE.SAVE_INTERVAL_S).toBe(37);
     expect(SITE.VIEWED_AFTER_S).toBe(74);
@@ -140,5 +144,65 @@ describe("saveRequest (the site player's decision)", () => {
       expect(r.params.mark_as_restart).toBe("yes");
       expect(r.params.mark_as_viewed).toBe("no");
     }
+  });
+});
+
+describe("the tile's «Просмотрено»", () => {
+  test("nextWatchedForm: the fields custom.js posts, in its order", () => {
+    const form = nextWatchedForm("hash", "685", "3");
+    expect(form).toEqual({
+      the_login_hash: "hash",
+      pview_id: "685",
+      pview_category: "3",
+      an_action: "watched",
+    });
+    expect(Object.keys(form)).toEqual(["the_login_hash", "pview_id", "pview_category", "an_action"]);
+  });
+
+  test("parseNextWatched: the tile moved on", () => {
+    expect(parseNextWatched("oknext686|Ван Пис|2 серия|https://jut.su/oneepiece/episode-2.html|")).toEqual({
+      kind: "next",
+      pviewId: "686",
+      path: "oneepiece/episode-2.html",
+    });
+    // a started next episode carries its progress; a hub id has a letter
+    expect(
+      parseNextWatched(" oknextn943|Наруто|2 серия|https://jut.su/naruuto/season-1/episode-2.html|37\n"),
+    ).toEqual({
+      kind: "next",
+      pviewId: "n943",
+      path: "naruuto/season-1/episode-2.html",
+    });
+    expect(parseNextWatched("oknext7|A|1 фильм|/a/film-1.html|")).toMatchObject({ path: "a/film-1.html" });
+  });
+
+  test("parseNextWatched: no episode left", () => {
+    expect(parseNextWatched("okend")).toEqual({ kind: "end" });
+    expect(parseNextWatched("okend\n")).toEqual({ kind: "end" });
+  });
+
+  test("parseNextWatched: anything else is not an answer to «Просмотрено»", () => {
+    for (const reply of [
+      "",
+      "ok",
+      "Error",
+      "oknext",
+      "oknext686|Ван Пис|2 серия",
+      "oknext|A|B|https://jut.su/a/episode-1.html|",
+      "oknext12 3|A|B|https://jut.su/a/episode-1.html|",
+      "oknext5|A|B|https://evil.example/a/episode-1.html|",
+      "oknext5|A|B||",
+      "<html>Just a moment...</html>",
+    ])
+      expect(parseNextWatched(reply)).toBeNull();
+  });
+
+  test("manualViewedPositionS: the last second of a known length, else the first «viewed» position", () => {
+    expect(manualViewedPositionS(1428)).toBe(1427);
+    expect(manualViewedPositionS(1428.9)).toBe(1427);
+    expect(manualViewedPositionS(undefined)).toBe(74);
+    expect(manualViewedPositionS(0)).toBe(74);
+    expect(manualViewedPositionS(60)).toBe(74);
+    expect(manualViewedPositionS(NaN)).toBe(74);
   });
 });

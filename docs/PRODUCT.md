@@ -72,6 +72,9 @@ Rows, vertical order; an empty row is hidden:
   own recommendation engine).
 OK on a tile = anime page focused on that episode (not an instant play: a mis-press must be cheap); the green/play key
 or a long press on OK plays at once (hint in the footer: «OK — открыть · ▶ — смотреть»).
+The Blue key on the hero or on a «Продолжить» / «На очереди» tile opens «Просмотрено»: «Эту серию» (the tile moves to
+the next episode, or leaves when none is out) or «Весь сериал» (every unwatched episode of the anime; the tile leaves
+until a new episode comes out). Elsewhere Blue stays Settings.
 Pull-to-refresh equivalent: the Red key reloads the home (rate-limited, 1 s).
 Back on Home → dialog «Выйти из приложения?» with «Остаться» (default) and «Выйти».
 
@@ -110,6 +113,11 @@ Back on Home → dialog «Выйти из приложения?» with «Ост�
 - Franchise hub (e.g. `/naruuto/`): the page is a list of section pages; the app merges them into one list of tabs
   (section title as tab, episodes numbered as on the site). One load per section on demand, not all at once.
 - OK on an episode = play it. Very long titles: ellipsis in lists, full title (up to 3 lines) in the header and OSD.
+- **«Отметить просмотренным»** (third button, signed-in accounts): for series watched elsewhere. «Все серии» finishes
+  every unwatched episode of the page; «Выбрать серию» turns OK on an episode into «Её и все до неё» / «Только её»
+  until Back, «Отмена» or a marking. The site is told episode by episode (§5.12), a progress dialog counts and can stop it. Nothing can be
+  unmarked: the site has no such action.
+- A page with one group of episodes and no season heading shows no tab strip.
 - Back → the screen it was opened from, with the previous focus restored.
 
 ### 3.6 Player
@@ -195,7 +203,27 @@ episode page.
 10. Rates: progress requests never exceed one per second; the 37 s timer is wall-clock of *playing* time, not drift-
     corrected, same as the site player.
 11. The last released episode: after its end mark there is no next episode; the end screen says «Это последняя вышедшая
-    серия» and the anime page shows it as watched; `anime_next_action watched` is not called by us (the end mark does it).
+    серия» and the anime page shows it as watched; the player never calls `anime_next_action watched` (the end mark
+    does it).
+12. **Marking by hand** («Отметить просмотренным», no playback). The site keeps one pointer per anime, the «На очереди»
+    tile, and moves it behind whichever episode was finished last:
+    - the episode the tile shows: the tile's own «Просмотрено», `POST anime_next_action.php` with `pview_id`,
+      `pview_category`, `an_action=watched` and the front page's `the_login_hash`. One request; the answer names the
+      episode the tile shows next (`oknext<pview_id>|<anime>|<label>|<url>|<pct>`) or `okend`, so a run of episodes
+      is one request each. A request for an episode the tile does not show changes nothing and is answered with the
+      tile as it is, so the answer is held against the episode that follows on the anime page;
+    - any other episode: what the player would have sent, with ids from the episode page: the viewed save at the last
+      second (`previously_viewed.php … mark_as_viewed=yes`), then the end mark. The end mark alone moves the tile but
+      leaves the episode unmarked on the anime page;
+    - afterwards one request puts the tile where the viewer expects it, when the site did not. The viewer's place:
+      the tile showed an episode that is neither watched nor marked, so it goes back there: a started episode gets
+      the save the player would send at its saved position (any save moves the tile onto its episode), an unstarted
+      one the end mark of the episode before it, sent once more (an unstarted first episode cannot be reached: the
+      tile stays behind the marked episode). Otherwise the tile belongs on the first unwatched episode after the last
+      marked one: when watched episodes follow the marked ones directly, the end mark of the last of them is sent
+      once more (for the last gap of a finished series that is the last episode, and the tile leaves). After a failed run
+      the viewer's place is put back even when nothing was reported as marked;
+    - episodes already watched are never sent; `dontshow` stays forbidden (rule 8).
 
 ## 6. User stories
 
@@ -344,6 +372,19 @@ has Jutsu+, account B has none, account C has an empty queue.
   dialog.
 - Walk through every screen pressing Back repeatedly from a deep path (home → catalogue → anime → player): ends at Home,
   then the exit dialog; no loop, no blank screen.
+
+**US-25 Mark as watched.** As a viewer who saw a series elsewhere I clear it from «Продолжить» / «На очереди».
+- Anime page → «Отметить просмотренным» → «Все серии»: the dialog counts up, every episode gets ✓, the primary button
+  becomes «Смотреть сначала», the anime is gone from Home; on the site the anime page shows the same marks.
+- Marking the last unwatched gap of a finished series takes it off Home (the tile does not stop on a watched episode).
+- «Выбрать серию» → OK on episode 7 → «Её и все до неё»: episodes 1–7 get ✓, Home offers episode 8 at 0 %.
+  «Только её» on any other episode leaves the tile on the episode the viewer is at (a started one stays in
+  «Продолжить»); only a tile on an unstarted first episode moves behind the marked one.
+- Home: Blue on a tile → «Эту серию»: the tile shows the next episode (or disappears on the last one). A tile that
+  moved on meanwhile (finished on another device) is not marked: Home shows the fresh queue.
+- «Остановить» / Back during the run keeps what was marked and says «Отмечено N из M». An error (network, Jutsu+
+  page) ends the run with a dialog that names it and what was marked before it; the page and Home are read again.
+- A page with a single untitled group of episodes has no empty tab above the grid.
 
 **US-24 Settings.** As a viewer I change autoplay, skipping, quality and sign out.
 - Each setting applies immediately and survives an app restart; «Качество по умолчанию» = 720p makes the next episode

@@ -18,6 +18,8 @@ export interface DialogProps {
   onClose: () => void;
   /** action that gets the initial focus (default: the first) */
   initial?: string;
+  /** the actions one under another, full width (three or more, or long labels) */
+  stack?: boolean;
 }
 
 /** Modal popup (r-lg, surface-2). A focus trap: nothing behind it is reachable; focus returns on close. */
@@ -33,13 +35,14 @@ export function Dialog(props: DialogProps) {
         <div class="dialog" role="dialog" aria-label={props.title}>
           <h2 class="dialog-title">{props.title}</h2>
           {props.text ? <div class="dialog-text">{props.text}</div> : null}
-          <FocusZone id="dialog" kind="row" leave="none">
-            <div class="dialog-actions">
+          <FocusZone id="dialog" kind={props.stack ? "column" : "row"} leave="none">
+            <div class={"dialog-actions" + (props.stack ? " is-stack" : "")}>
               {props.actions.map((a) => (
                 <Button
                   key={a.id}
                   id={"dlg-" + a.id}
                   primary={a.primary}
+                  block={props.stack}
                   autoFocus={a.id === initial}
                   onEnter={a.onSelect}
                 >

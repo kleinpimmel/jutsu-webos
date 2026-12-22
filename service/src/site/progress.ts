@@ -1,6 +1,8 @@
 // Pure builders of the requests jut.su's own player makes (see docs/BRIEF.md "Progress"). Params are plain
 // string maps; the HTTP layer encodes them (windows-1251 for form bodies is its job).
 import {
+  AJAX_NEXT_ACTION,
+  AJAX_OK,
   AJAX_PREVIOUSLY_VIEWED,
   AJAX_PREVIOUSLY_VIEWED_TIME,
   BASE_URL,
@@ -13,6 +15,7 @@ import {
   LOGIN_FIELD_REMEMBER,
   LOGIN_FIELD_SUBMIT,
   MIN_SAVE_POSITION_S,
+  NEXT_ACTION_WATCHED,
   ORDER_DEFAULT,
   PLAYER_SAVE_INTERVAL_S,
   SEARCH_PATH,
@@ -26,6 +29,7 @@ export const SITE = {
   ENCODING,
   AJAX_PREVIOUSLY_VIEWED,
   AJAX_PREVIOUSLY_VIEWED_TIME,
+  AJAX_NEXT_ACTION,
   SEARCH_PATH,
   VIEWED_AFTER_S,
   MIN_SAVE_POSITION_S,
@@ -126,4 +130,41 @@ export function saveRequest(
       ending: endMarked,
     }),
   };
+}
+
+/** Form of the «Просмотрено» button of a «На очереди» tile: the site finishes the tile's episode and moves the tile
+ * on. It acts only on the episode the tile shows: for any other id it changes nothing and answers with the tile. */
+export function nextWatchedForm(loginHash: string, pviewId: string, category: string): Params {
+  return {
+    the_login_hash: loginHash,
+    pview_id: String(pviewId),
+    pview_category: String(category),
+    an_action: NEXT_ACTION_WATCHED,
+  };
+}
+
+/** What «Просмотрено» answered: the tile moved to another episode (`next`), no episode is left (`end`), or `null`
+ * for anything else. The site sends `oknext<pview_id>|<anime>|<episode label>|<episode url>|<progress %>` / `okend`. */
+export function parseNextWatched(
+  reply: string,
+): { kind: "next"; pviewId: string; path: string } | { kind: "end" } | null {
+  const r = reply.trim();
+  if (r.indexOf(AJAX_OK) !== 0) return null;
+  const rest = r.slice(AJAX_OK.length);
+  if (rest === "end") return { kind: "end" };
+  if (rest.indexOf("next") !== 0) return null;
+  const parts = rest.slice(4).split("|");
+  if (parts.length < 4 || !/^[0-9a-z]+$/.test(parts[0])) return null;
+  const base = BASE_URL.replace(/\/+$/, "") + "/";
+  const href = parts[3];
+  const path = href.indexOf(base) === 0 ? href.slice(base.length) : href.replace(/^\/+/, "");
+  if (!path || /^[a-z]+:/i.test(path)) return null;
+  return { kind: "next", pviewId: parts[0], path };
+}
+
+/** The position of the «viewed» save that precedes a manual end mark: the last second when the length is known. */
+export function manualViewedPositionS(durationS?: number): number {
+  if (typeof durationS === "number" && isFinite(durationS) && durationS > VIEWED_AFTER_S + 1)
+    return Math.floor(durationS) - 1;
+  return VIEWED_AFTER_S;
 }

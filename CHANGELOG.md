@@ -3,6 +3,20 @@
 All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
 
+## [0.4.0] - 2026-12-22
+
+### Added
+
+- «Отметить просмотренным» on the anime page: mark every episode of a series, one episode, or an episode with all
+  before it as watched on jut.su without playing them. A progress dialog counts and can be stopped.
+- The Blue key on a «Продолжить» / «На очереди» tile of Home: «Просмотрено» for that episode or for the whole series.
+  A finished series leaves Home and comes back when a new episode is out.
+
+### Fixed
+
+- An anime whose episodes have no season heading showed an empty tab above the episode grid. A single group of
+  episodes now has no tab strip; an untitled group among several is labelled «Серии» / «Фильмы».
+
 ## [0.3.4] - 2026-11-30
 
 ### Changed
@@ -94,6 +108,7 @@ First public release.
 - Background service for webOS 4.x (Node 0.12) with a bundled CA store.
 - Releases ship the `.ipk`, a webosbrew-style manifest and a Homebrew Channel repository index (`apps.json`).
 
+[0.4.0]: https://github.com/kleinpimmel/jutsu-webos/releases/tag/v0.4.0
 [0.3.4]: https://github.com/kleinpimmel/jutsu-webos/releases/tag/v0.3.4
 [0.3.3]: https://github.com/kleinpimmel/jutsu-webos/releases/tag/v0.3.3
 [0.3.2]: https://github.com/kleinpimmel/jutsu-webos/releases/tag/v0.3.2

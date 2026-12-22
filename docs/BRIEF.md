@@ -38,6 +38,15 @@ are in English. Reference TV: LG OLED65E8 (2018), webOS 4.4.3, Magic Remote (poi
   - The server answers `ok`.
   - **Never** use `anime_next_action.php an_action=dontshow` to clear a tile: it drops the anime from the site's
     tracking of new episodes.
+  - The tile's «Просмотрено»: `POST /engine/ajax/anime_next_action.php` (`the_login_hash` of the front page,
+    `pview_id`, `pview_category`, `an_action=watched`; the ids are the tile's `indabid` / `indabcat`). It finishes the
+    episode the tile shows and answers `oknext<pview_id>|<anime>|<episode label>|<episode url>|<pct>` (the tile's next
+    episode) or `okend` (none left: the tile is gone). For any other episode it changes nothing and answers with the
+    tile as it is (a finished anime without a tile: with its last episode).
+  - The tile follows the episode finished last, wherever it sits: an end mark on an older episode pulls the tile back
+    behind it, onto the next episode in the site's order, watched or not. Any position save moves the tile onto the
+    saved episode. An end mark without a viewed save moves the tile but the anime page does not show the episode as
+    watched.
 - Front page `https://jut.su/` (logged in): «На очереди» blocks (`div.anime_next_block`, link, image, title,
   episode label, progress %), «Рекомендации», «Новые серии».
 - Anime page `/<slug>/`: title, poster, seasons (`h2.the-anime-season`), episode buttons

@@ -7,6 +7,7 @@ import type {
   CatalogFilters,
   CatalogPage,
   EpisodeDetails,
+  ErrorCode,
   Home,
   Session,
 } from "./types";
@@ -50,6 +51,38 @@ export interface Methods {
     result: { reply: string };
   };
   /**
+   * Marks episodes as watched on the site, in the order given (the anime's own order). The episode the «На очереди»
+   * tile shows is finished with the tile's «Просмотрено» (one request, the site names the next one); any other with
+   * what the player sends at the end of an episode (a «viewed» save, then the end mark). The call works for
+   * `MARK_BUDGET_MS` at most and reports what it finished: call again with the rest and the `pointer` it returned.
+   * `settle` (after the last episode) puts the tile where it belongs when an older episode was marked: `end` = behind
+   * that (watched) episode, `resume` = back on that started episode.
+   */
+  markWatched: {
+    params: CallBase & {
+      slug: string;
+      paths: string[];
+      /**
+       * for each of `paths` the episode that follows it on the anime page (null = it is the last one). The tile's
+       * «Просмотрено» answers with the episode the tile shows afterwards: only this tells a tile that moved on from a
+       * tile that sat somewhere else and was left alone. Absent = not known (the answer is taken as it comes).
+       */
+      following?: (string | null)[];
+      /** the tile of this anime: an object = the episode it shows, null = no tile, absent = not known (read Home) */
+      pointer?: QueuePointer | null;
+      settle?: { path: string; mode: "end" | "resume" };
+    };
+    result: {
+      /** the paths finished by this call, in order */
+      marked: string[];
+      /** the tile after this call; absent = not known */
+      pointer?: QueuePointer | null;
+      settled?: boolean;
+      /** the error that ended this call after it had finished `marked` (with nothing finished the call itself fails) */
+      failed?: ErrorCode;
+    };
+  };
+  /**
    * Posters and banners from AniList (Kitsu as a fallback) matched to jut.su anime. `art[slug]`: the art, `null` =
    * no confident match (the caller keeps the site thumbnail and retries in a week), absent = could not be decided now
    * (rate limit, network, deadline: retry soon). At most 30 items; needs no session.
@@ -85,6 +118,18 @@ export interface Methods {
   /** the player's state for the home network (GET http://<TV>:47801/status, docs/INTEGRATION.md) */
   nowPlaying: { params: CallBase & NowPlayingReport; result: { port: number | null } };
 }
+
+/** The episode a «На очереди» tile shows, with the ids its «Просмотрено» button sends. */
+export interface QueuePointer {
+  path: string;
+  pviewId: string;
+  category: string;
+}
+
+/** `markWatched` takes at most this many episodes per call… */
+export const MARK_MAX_PATHS = 12;
+/** …and stops starting new ones after this long (the app shows the progress between calls). */
+export const MARK_BUDGET_MS = 6000;
 
 export interface NowPlayingReport {
   state: "playing" | "paused" | "buffering" | "stopped";

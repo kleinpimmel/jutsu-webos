@@ -1,5 +1,6 @@
 // One async function per method of shared/api.ts. Every handler: params in, Reply | ErrorReply out, session attached.
-import type { MethodName, Params, Result } from "../../shared/api";
+import { MARK_BUDGET_MS, MARK_MAX_PATHS } from "../../shared/api";
+import type { MethodName, Params, QueuePointer, Result } from "../../shared/api";
 import type {
   AnimeDetails,
   ArtworkQuery,
@@ -25,6 +26,10 @@ declare const __APP_VERSION__: string | undefined;
 const ANIME_TTL_MS = 5 * 60 * 1000;
 const FILTERS_TTL_MS = 60 * 60 * 1000;
 const PAGE_HASH_TTL_MS = 30 * 60 * 1000;
+/** key of the hash read from the front page (the queue's «Просмотрено» is a front-page action) */
+const HOME_HASH_PATH = "/";
+/** the site's ids as the tile and the player carry them (digits, hub episodes with a letter) */
+const PVIEW_ID = /^[0-9A-Za-z]{1,24}$/;
 /** the app gives a service call 30 s: answer with what is decided by then */
 const ARTWORK_BUDGET_MS = 24000;
 
@@ -224,6 +229,154 @@ export function createHandlers(deps: HandlerDeps = {}): HandlerTable {
     return reply;
   }
 
+  /** the_login_hash for a front-page action: the cached one, else the one of a fresh front page */
+  async function homeHash(client: JutsuClient, force: boolean): Promise<string> {
+    const key = userKey(client) + "|" + HOME_HASH_PATH;
+    if (!force) {
+      const h = fresh(pageHashes, key, PAGE_HASH_TTL_MS);
+      if (h) return h;
+    }
+    client.playerHash = null;
+    await client.get("/");
+    if (!client.playerHash) {
+      if (client.loginHash === "")
+        throw new ServiceError("login_required", "the jut.su session is anonymous");
+      throw new ServiceError("parse", "the front page has no the_login_hash");
+    }
+    pageHashes[key] = { at: now(), value: client.playerHash };
+    return client.playerHash;
+  }
+
+  /** the «На очереди» tile of an anime on a fresh front page (null = none); remembers the page's hash */
+  async function readPointer(client: JutsuClient, slug: string): Promise<QueuePointer | null> {
+    client.playerHash = null;
+    const html = await client.get("/");
+    if (client.loginHash === "") throw new ServiceError("login_required", "the jut.su session is anonymous");
+    if (client.playerHash)
+      pageHashes[userKey(client) + "|" + HOME_HASH_PATH] = { at: now(), value: client.playerHash };
+    for (const q of site.parseQueue(html)) {
+      if (q.slug === slug && q.pviewId && q.category)
+        return { path: q.episodePath, pviewId: q.pviewId, category: q.category };
+    }
+    return null;
+  }
+
+  /** ids and length of an episode from its page (also caches the page's hash); gated / anonymous pages have none */
+  async function episodeIds(
+    client: JutsuClient,
+    path: string,
+  ): Promise<{ pviewId: string; category: string; durationS?: number; resumeS?: number; hash: string }> {
+    client.playerHash = null;
+    const html = await client.get("/" + path);
+    const meta = site.parseEpisodeMeta(html, path);
+    if (!client.playerHash || !meta.pviewId || !meta.category) {
+      if (client.loginHash === "")
+        throw new ServiceError("login_required", "the jut.su session is anonymous");
+      if (html.indexOf(site.re.GATED_MARK) >= 0)
+        throw new ServiceError("gated", "the episode needs Jutsu+ (no player ids on the page)");
+      throw new ServiceError("parse", "episode " + path + ": no player ids on the page");
+    }
+    pageHashes[userKey(client) + "|" + path] = { at: now(), value: client.playerHash };
+    return {
+      pviewId: meta.pviewId,
+      category: meta.category,
+      durationS: meta.durationS,
+      resumeS: meta.resumeS,
+      hash: client.playerHash,
+    };
+  }
+
+  /** one progress GET that must answer "ok" */
+  async function mustOk(
+    client: JutsuClient,
+    req: { path: string; params: { [k: string]: string } },
+    what: string,
+  ): Promise<void> {
+    const reply = (await client.get(req.path, req.params)).trim();
+    if (reply !== site.re.AJAX_OK)
+      throw new ServiceError("parse", what + ": the site answered " + JSON.stringify(reply.slice(0, 40)));
+  }
+
+  /** an episode that is not the tile's: the «viewed» save and the end mark of the site player */
+  async function markDirect(client: JutsuClient, path: string): Promise<void> {
+    const ids = await episodeIds(client, path);
+    const key = userKey(client) + "|" + ids.pviewId;
+    nextSeq(key); // a save of this episode that is still being retried must not land after the end mark
+    await mustOk(
+      client,
+      {
+        path: SITE_CONST.AJAX_PREVIOUSLY_VIEWED,
+        params: site.viewedTimeParams(
+          ids.hash,
+          ids.pviewId,
+          ids.category,
+          site.manualViewedPositionS(ids.durationS),
+          { markAsViewed: true },
+        ),
+      },
+      "viewed save of " + path,
+    );
+    await mustOk(
+      client,
+      {
+        path: SITE_CONST.AJAX_PREVIOUSLY_VIEWED,
+        params: site.viewedEndParams(ids.hash, ids.pviewId, ids.category, ids.durationS),
+      },
+      "end mark of " + path,
+    );
+    endedKeys[key] = ++seqCounter;
+    prune(endedKeys);
+  }
+
+  /**
+   * The tile's «Просмотрено» for the episode the tile shows; null = the site did not finish that episode. The site
+   * answers with the tile as it is afterwards, also when it sat on another episode and nothing was changed, so the
+   * answer is held against `expected` (the episode after this one on the anime page; null = none, undefined = not
+   * known). Not known = any other episode in the answer counts as "moved on": the caller must have read the tile
+   * just before (Home's «Эту серию» does).
+   */
+  async function markByTile(
+    client: JutsuClient,
+    pointer: QueuePointer,
+    expected: string | null | undefined,
+  ): Promise<{ pointer: QueuePointer | null } | null> {
+    let hash = await homeHash(client, false);
+    let reply = await client.post(
+      SITE_CONST.AJAX_NEXT_ACTION,
+      site.nextWatchedForm(hash, pointer.pviewId, pointer.category),
+    );
+    let res = site.parseNextWatched(reply);
+    if (!res) {
+      hash = await homeHash(client, true); // a cached hash the site no longer takes
+      reply = await client.post(
+        SITE_CONST.AJAX_NEXT_ACTION,
+        site.nextWatchedForm(hash, pointer.pviewId, pointer.category),
+      );
+      res = site.parseNextWatched(reply);
+    }
+    if (!res) {
+      log("service: next action reply " + JSON.stringify(reply.trim().slice(0, 80)));
+      return null;
+    }
+    let next: QueuePointer | null = null;
+    if (res.kind === "end") {
+      if (typeof expected === "string") return null; // an episode follows: this tile was not on ours
+    } else {
+      // the tile still shows the same episode, or one that does not follow ours: nothing was finished
+      if (res.path === pointer.path || res.pviewId === pointer.pviewId) return null;
+      if (expected !== undefined && res.path !== expected) return null;
+      next = { path: res.path, pviewId: res.pviewId, category: pointer.category };
+    }
+    const key = userKey(client) + "|" + pointer.pviewId;
+    nextSeq(key);
+    endedKeys[key] = ++seqCounter;
+    prune(endedKeys);
+    return { pointer: next };
+  }
+
+  /** the running `markWatched` call of an account and anime: the next one waits for it */
+  const markTurns: { [key: string]: Promise<void> } = {};
+
   const table: HandlerTable = {
     about: (p) =>
       run("about", p, async () => ({
@@ -395,6 +548,118 @@ export function createHandlers(deps: HandlerDeps = {}): HandlerTable {
         }
         dropAnime(c, path);
         return { reply };
+      }),
+
+    markWatched: (p) =>
+      run("markWatched", p, (c) => {
+        const slug = requireString(p.slug, "slug");
+        if (!/^[A-Za-z0-9_-]+$/.test(slug)) throw bad("bad slug: " + slug);
+        /** a path of this anime, nothing else: no request of this call may reach another anime */
+        const own = (raw: unknown): string => {
+          const path = cleanPath(raw as string);
+          const m = site.re.RE_EPISODE_PATH.exec(path);
+          if (!m || m[1] !== slug) throw bad("path " + path + " is not an episode of " + slug);
+          return path;
+        };
+        if (!Array.isArray(p.paths)) throw bad("paths is required");
+        if (p.paths.length > MARK_MAX_PATHS) throw bad("at most " + MARK_MAX_PATHS + " paths per call");
+        const paths = p.paths.map(own);
+        let pointer: QueuePointer | null | undefined;
+        if (p.pointer === null) pointer = null;
+        else if (p.pointer && typeof p.pointer === "object") {
+          pointer = {
+            path: own(p.pointer.path),
+            pviewId: requireString(p.pointer.pviewId, "pointer.pviewId"),
+            category: requireString(p.pointer.category, "pointer.category"),
+          };
+          if (!PVIEW_ID.test(pointer.pviewId) || !PVIEW_ID.test(pointer.category))
+            throw bad("bad pointer ids");
+        }
+        let following: (string | null)[] | undefined;
+        if (p.following !== undefined) {
+          if (!Array.isArray(p.following) || p.following.length !== paths.length)
+            throw bad("following must name one episode (or null) per path");
+          following = p.following.map((f) => (f === null ? null : cleanPath(f)));
+        }
+        let settle: { path: string; mode: "end" | "resume" } | undefined;
+        if (p.settle) {
+          if (p.settle.mode !== "end" && p.settle.mode !== "resume") throw bad("bad settle mode");
+          settle = { path: own(p.settle.path), mode: p.settle.mode };
+        }
+
+        const work = async (): Promise<Result<"markWatched">> => {
+          const started = now();
+          const marked: string[] = [];
+          let settled: boolean | undefined;
+          let failed: ErrorCode | undefined;
+          try {
+            for (let i = 0; i < paths.length; i++) {
+              const path = paths[i];
+              if (marked.length > 0 && now() - started >= MARK_BUDGET_MS) break;
+              if (pointer === undefined) pointer = await readPointer(c, slug);
+              const byTile =
+                pointer && pointer.path === path
+                  ? await markByTile(c, pointer, following ? following[i] : undefined)
+                  : null;
+              if (byTile) pointer = byTile.pointer;
+              else {
+                pointer = undefined; // the direct mark moves the tile behind this episode (also when it fails halfway)
+                await markDirect(c, path);
+              }
+              marked.push(path);
+            }
+            if (settle && marked.length === paths.length) {
+              pointer = undefined;
+              const ids = await episodeIds(c, settle.path);
+              settled = false;
+              // what the player sends: the end mark, or a save at the saved position (any save moves the tile there)
+              const req =
+                settle.mode === "end"
+                  ? {
+                      path: SITE_CONST.AJAX_PREVIOUSLY_VIEWED,
+                      params: site.viewedEndParams(ids.hash, ids.pviewId, ids.category, ids.durationS),
+                    }
+                  : typeof ids.resumeS === "number"
+                    ? site.saveRequest(ids.hash, ids.pviewId, ids.category, Math.floor(ids.resumeS), false)
+                    : null;
+              if (req) {
+                await mustOk(
+                  c,
+                  req,
+                  (settle.mode === "end" ? "end mark of " : "position save of ") + settle.path,
+                );
+                settled = true;
+              }
+            }
+          } catch (e) {
+            // the episodes finished before the failure must reach the app: the error travels with them
+            if (marked.length === 0) throw e;
+            const r = toErrorReply(e);
+            failed = r.code;
+            pointer = undefined;
+            log("service: markWatched stopped after " + marked.length + ": " + r.code + ": " + r.message);
+          } finally {
+            if (marked.length > 0 || settle) delete animeCache[userKey(c) + "|" + slug];
+          }
+          const out: Result<"markWatched"> = { marked };
+          if (pointer !== undefined) out.pointer = pointer;
+          if (settled !== undefined) out.settled = settled;
+          if (failed) out.failed = failed;
+          return out;
+        };
+        // one call per anime at a time, in the order they came: a call the app gave up waiting for must not be
+        // overtaken by the settle call that follows it
+        const key = userKey(c) + "|" + slug;
+        const turn = (markTurns[key] || Promise.resolve()).then(work, work);
+        const tail = turn.then(
+          () => undefined,
+          () => undefined,
+        );
+        markTurns[key] = tail;
+        tail.then(() => {
+          if (markTurns[key] === tail) delete markTurns[key];
+        });
+        return turn;
       }),
 
     artwork: (p) =>

@@ -144,14 +144,16 @@ focusables and a zone-level memory (`lastIndex`). Exactly one element holds focu
 | Red (403) | Search | on keyboard screens: clear field |
 | Green (404) | Catalogue | on keyboard screens: submit («Найти» / «Войти») |
 | Yellow (405) | Refresh current screen | on keyboard screens: backspace |
-| Blue (406) | Settings | on keyboard screens: switch RU/EN |
+| Blue (406) | Settings | on keyboard screens: switch RU/EN; Home with the hero or a «Продолжить» / «На очереди» tile focused: «Просмотрено» |
 | Play (415) / Pause (19) / Stop (413) | player only | Play = resume, Pause = pause, Stop = leave player |
 | FF (417) / RW (412) | player only | ±30 s (hold repeats) |
 | CH+ (427) / CH− (428) | player: next / previous episode; anime page: next / previous season | |
 | Mic (voice key) | opens Search with listening started (if the platform delivers the event to the app) | otherwise handled by the system |
 
+While a dialog of the app-level layer is open (marking, Settings) the colour keys do nothing.
 Colour keys get a **hint bar** (bottom of the screen, `body`, `text-3`, 5.2:1) that fades in on screen entry and out after 6 s. It lives in the bottom 104 px band on a black strip (legend baseline at y 1026, inside the overscan); screen content ends above that band and never scrolls under it.
 While an on-screen keyboard has focus the legend shows the keyboard's colour keys instead (red «Очистить» · green «Найти»/«Далее»/«Войти» · yellow «Стереть» · blue «RU/EN») and the fade restarts; the sign-in screen shows the legend only in that case.
+On Home the blue entry reads «Просмотрено» while the hero or a «Продолжить» / «На очереди» tile has the focus (the fade restarts when it changes).
 Not shown on the player.
 
 ### 2.4 Initial focus and Back per screen
@@ -276,6 +278,7 @@ x:96                                                                          19
 - Vertical scroll: moving to a row translates the page so the row's title is at y 150 (hero scrolls away); moving back to the hero restores. Row horizontal scroll as in §2.2.
 - Empty rows show a single non-focusable line (`home.empty_*`, text-2, 28) plus skeletons while loading.
 - Tile OK → anime page; hero «Продолжить» OK → player directly (resume point); «Об аниме» → anime page.
+- Blue on the hero or a «Продолжить» / «На очереди» tile: dialog titled with the anime, text = the episode label, actions stacked: `mark.this_episode` (focused), `mark.whole`, `common.cancel`. Then the progress dialog of §3.5; Home shows the new queue when it closes.
 
 ### 3.3 Search
 
@@ -327,7 +330,7 @@ x:96   376 424                                                              1824
  y110 ┌ poster 280×420 ┐ Хоримия  (display 56, 2 lines max)                        backdrop: poster at 1100 px,
       │                │ 2013 · 16+ · Комедия, Романтика · 4 сезона  (body, text-2)   opacity .35 + scrim-left
       │                │ Описание в три строки, обрезается… (body, 3 lines, 1400 wide)
-      │                │ [ ▶ Продолжить · серия 7 ] [ Описание ]  (88 high)
+      │                │ [ ▶ Продолжить · серия 7 ] [ Описание ] [ ✓ Отметить просмотренным ]  (88 high)
  y540 └────────────────┘
  y580 [ Сезон 1 ] [ Сезон 2 ] [ Фильм ] [ OVA ]   (tab chips 80 high; selected = accent underline + `text`)
  y680 [320×180][320×180][320×180][320×180][320×180]     pitch 344
@@ -340,6 +343,11 @@ x:96   376 424                                                              1824
 - Seasons: Left/Right in the strip; Down → grid (row memory per season); changing the season (focus move) is immediate, no confirm. CH+/CH− switches season from anywhere on the page.
 - Primary button logic: partial/next episode → `anime.continue`; nothing watched → `anime.play_first`; all watched → `anime.restart`.
 - Long OK / a second action are not used (no hidden gestures); every action is a visible control.
+- Season strip only for two or more groups; a group the site gave no heading is labelled `anime.episodes` / `anime.films`.
+- `mark.title` button (signed in, the page has episodes) → dialog (`mark.title`, `mark.menu.text`), actions stacked full width: `mark.all` (`mark.all_films` when the page lists films; focused), `mark.pick`, `common.cancel`.
+  - **Pick mode**: the focus goes to the grid, a fixed pill at the top (`accent` fill, `accent-ink` 32/700, y 54) shows `mark.pick.hint`, the button reads `mark.pick.cancel`. OK on an episode → dialog titled «N сезон · M серия» with `mark.upto` (focused), `mark.only`, `common.cancel` (the first episode of the page: just `mark.this`; an episode already watched: no `mark.only`). Back or the button leaves the mode; a marking ends it.
+  - **Progress**: modal `mark.progress.title` with `mark.progress.text` («6 из 25») and `mark.stop` (focused; Back does the same). It stops after the running request (the text reads `mark.stopping` meanwhile). Then a toast: `mark.done` («Отмечено: 12 серий»), `mark.partial` after a stop, `mark.nothing` when everything was marked already, `mark.moved` when Home's tile had moved on meanwhile; a failure opens `mark.failed` with the error text (+ `mark.partial`) and `common.close`.
+  - A dialog with three actions stacks them one under another (`Dialog` `stack`): Up/Down move, no horizontal overflow.
 - Franchise hubs (section pages merged by the data layer) show their parts as season tabs in the site's order.
 - Loading: poster + title skeletons, the grid shows 10 skeleton thumbs.
 
@@ -476,6 +484,17 @@ Show skeletons after 150 ms of waiting (no flash on a fast reply); full-screen s
 | `anime.episodes_count` | {n} серий |
 | `anime.filler` | ФИЛЛЕР |
 | `anime.watched` | Просмотрено |
+| `anime.episodes` / `anime.films` | Серии / Фильмы |
+| `mark.title` | Отметить просмотренным |
+| `mark.menu.text` | Отмеченные серии уйдут из «Продолжить» и «На очереди». Новые серии появятся там, когда выйдут. |
+| `mark.all` / `mark.all_films` / `mark.pick` | Все серии / Все серии и фильмы / Выбрать серию |
+| `mark.pick.hint` / `mark.pick.cancel` | Выберите серию и нажмите OK. «Назад»: отмена / Отмена |
+| `mark.pick.text` | Отметить просмотренной только её или вместе со всеми сериями до неё? |
+| `mark.upto` / `mark.only` / `mark.this` | Её и все до неё / Только её / Отметить |
+| `mark.this_episode` / `mark.whole` / `mark.hint` | Эту серию / Весь сериал / Просмотрено |
+| `mark.progress.title` / `mark.progress.text` / `mark.stop` / `mark.stopping` | Отмечаю на jut.su / {done} из {total} / Остановить / Останавливаю… |
+| `mark.done` / `mark.partial` / `mark.nothing` / `mark.failed` | Отмечено: {n} {w} / Отмечено {done} из {total} / Здесь уже всё отмечено / Не получилось отметить |
+| `mark.moved` / `mark.busy` | На сайте эта серия уже не на очереди / Предыдущая отметка ещё не закончилась |
 | `anime.plus` | JUTSU+ |
 | `anime.age` / `anime.year` | {n}+ / {y} г. |
 | `player.play` / `player.pause` | Воспроизвести / Пауза |

@@ -1,6 +1,6 @@
 {
   "name": "jutsu-webos",
-  "version": "0.3.4",
+  "version": "0.4.0",
   "private": true,
   "description": "Watch anime from jut.su on LG webOS TVs with your own account: resume, queue, voice search, skip opening/ending.",
   "license": "MIT",

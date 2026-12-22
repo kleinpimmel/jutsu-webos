@@ -40,6 +40,8 @@
 - **Voice search** with the Magic Remote microphone, plus an on-screen Russian/Latin keyboard and a catalogue with
   genre, year and sort filters.
 - **Anime pages** with seasons, arcs, films, fillers and your watched marks.
+- **«Отметить просмотренным»:** mark one episode, everything up to an episode or a whole series as watched (anime
+  page, or the Blue key on a Home tile), so what you saw elsewhere stops showing as unfinished.
 - **A player made for the couch:** resume where you stopped, skip the opening and the ending (button or automatic),
   next episode with a 10-second countdown, quality choice (1080/720/480/360), «Вы ещё смотрите?» after three episodes
   in a row (sleep and OLED protection).
@@ -89,7 +91,7 @@ ssh -t root@TV "luna-send -n 3 luna://com.webos.appInstallService/dev/install '{
 | Red | menus | search |
 | Green | menus | catalogue |
 | Yellow | menus | refresh |
-| Blue | menus | settings |
+| Blue | menus | settings; on a «Продолжить» / «На очереди» tile: mark as watched |
 | OK | player | pause / play; skips the opening while «Пропустить» is shown |
 | ◀ ▶ | player | −10 / +10 s (OSD hidden) |
 | ⏪ ⏩ | player | −30 / +30 s |
@@ -155,6 +157,10 @@ Contributions are welcome. Please run `npm run lint && npm test` before opening 
 `https://github.com/kleinpimmel/jutsu-webos/releases/latest/download/apps.json`, затем откройте Jutsu и нажмите
 Install. Или скачайте `.ipk` из [релизов](https://github.com/kleinpimmel/jutsu-webos/releases/latest) и поставьте через
 webOS Dev Manager или `ares-install`.
+
+**Досмотрели где-то ещё?** На странице аниме есть «Отметить просмотренным»: одну серию, все серии до выбранной или
+весь сериал. То же самое по синей кнопке пульта на плитке «Продолжить» / «На очереди». Сериал перестаёт висеть
+недосмотренным и вернётся, когда выйдет новая серия.
 
 **Home Assistant:** интеграция [Jutsu TV](https://github.com/kleinpimmel/jutsu-ha) запускает серии в этом приложении (голосом,
 из Telegram или с дашборда).

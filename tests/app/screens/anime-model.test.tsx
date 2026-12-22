@@ -179,8 +179,13 @@ describe("the site's queue and season labels", () => {
     expect(primaryAction(d, "a/season-2/episode-2.html").target?.ep.number).toBe(5); // finished: ignored
   });
   it("«Кусочек (2 сезон)» reads «2 сезон · Кусочек»", () => {
-    expect(seasonTabLabel("Кусочек (2 сезон)")).toBe("2 сезон · Кусочек");
-    expect(seasonTabLabel("1 сезон")).toBe("1 сезон");
-    expect(seasonTabLabel("Арка Ист-Блю")).toBe("Арка Ист-Блю");
+    const tab = (title: string, list = eps(1, 2)) => seasonTabLabel({ title, episodes: list });
+    expect(tab("Кусочек (2 сезон)")).toBe("2 сезон · Кусочек");
+    expect(tab("1 сезон")).toBe("1 сезон");
+    expect(tab("Арка Ист-Блю")).toBe("Арка Ист-Блю");
+  });
+  it("a group the site gave no heading is named by what it holds", () => {
+    expect(seasonTabLabel({ title: "", episodes: eps(1, 2) })).toBe("Серии");
+    expect(seasonTabLabel({ title: " ", episodes: eps(1, 2, [], "film") })).toBe("Фильмы");
   });
 });

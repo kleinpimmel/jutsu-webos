@@ -1,5 +1,5 @@
 // Anime page logic without UI: which episode the primary button plays, the starting season, the facts line.
-import type { AnimeDetails, EpisodeRef } from "../../../shared/types";
+import type { AnimeDetails, EpisodeRef, SeasonGroup } from "../../../shared/types";
 import { plural, t } from "../i18n/ru";
 
 export interface FlatEpisode {
@@ -108,8 +108,14 @@ export function locateEpisode(d: AnimeDetails, path: string): { season: number; 
   return null;
 }
 
-/** «Кусочек (2 сезон)» (the site's heading) → «2 сезон · Кусочек»; other titles as they are. */
-export function seasonTabLabel(title: string): string {
-  const m = /^(.+?)\s*\((\d+)\s*сезон\)$/.exec(title.trim());
+/**
+ * The tab of a group: «Кусочек (2 сезон)» (the site's heading) → «2 сезон · Кусочек»; other titles as they are; a group
+ * the site gave no heading (episodes before the first heading) is named by what it holds: «Серии» / «Фильмы».
+ */
+export function seasonTabLabel(g: SeasonGroup): string {
+  const title = g.title.trim();
+  if (!title)
+    return t(g.episodes.length > 0 && g.episodes[0].kind === "film" ? "anime.films" : "anime.episodes");
+  const m = /^(.+?)\s*\((\d+)\s*сезон\)$/.exec(title);
   return m ? m[2] + " сезон · " + m[1] : title;
 }
